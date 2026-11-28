@@ -22,6 +22,11 @@ final class PointsFetchFailed extends RuntimeException
         return new self("InPost points API answered HTTP {$status} on page {$page}.");
     }
 
+    public static function incomplete(string $reason): self
+    {
+        return new self("InPost points list is incomplete: {$reason}.");
+    }
+
     public static function invalidBody(int $page, string $reason): self
     {
         return new self("InPost points API sent an invalid body on page {$page}: {$reason}.");

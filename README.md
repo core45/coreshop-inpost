@@ -46,9 +46,13 @@ is shallow: a published file that sets `sync`, `points` or `cod` must restate ev
 
 ## Points sync
 
-`inpost:sync-points [--min-ratio=0.5] [--force]` fetches every page first. A failed or invalid
-page, an empty list, or a list smaller than `min-ratio` of the currently operating points
-changes nothing and exits non-zero. A complete list is upserted by point `name` in one
+`inpost:sync-points [--min-ratio=0.5] [--force]` fetches every page first. It changes nothing
+and exits non-zero on a failed or invalid page, or a list that is not provably complete
+(`total_pages` changing during the fetch, a page shorter than page 1 before the last, an empty
+last page, over 1% of items without a name, fewer than 99% of the API's `count` when it reports
+one). It also refuses, unless `--force`, a list with no operating point or with fewer operating
+points than `min-ratio` of those stored, so a changed `status` field cannot switch every locker
+off. A complete list is upserted by point `name` in one
 transaction (row ids stay stable); stored points missing from it get status `NonOperating` and
 are never deleted. The scheduler runs it with a 60-minute overlap lock. The time of the last
 successful sync is `MAX(paczkomat_points.updated_at)` (every written row gets the same

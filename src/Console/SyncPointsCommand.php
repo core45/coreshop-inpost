@@ -14,15 +14,16 @@ use Illuminate\Support\Facades\Log;
 /**
  * Refreshes paczkomat_points from the InPost points API.
  *
- * Fetches every page first; a failed or invalid page, an empty list or a list much smaller
- * than the operating points already stored changes nothing and exits non-zero. A complete
+ * Fetches every page first; a failed, invalid or incomplete page, an empty list, a list with
+ * no operating point, or one with far fewer operating points than are stored changes nothing
+ * and exits non-zero. A complete
  * list is upserted by point name in one transaction; stored points missing from it become
  * non-operating. The table is never truncated, so row ids and the picker survive a bad run.
  */
 final class SyncPointsCommand extends Command
 {
     protected $signature = 'inpost:sync-points
-        {--min-ratio=0.5 : Refuse when fewer than this share of the currently operating points is fetched (0-1)}
+        {--min-ratio=0.5 : Refuse when the fetched operating points are fewer than this share of the stored ones (0-1)}
         {--force : Apply the fetched list even when it is small}';
 
     protected $description = 'Sync InPost points (parcel lockers) from the InPost API; changes nothing unless the fetch is complete';
@@ -49,10 +50,16 @@ final class SyncPointsCommand extends Command
             return $this->refuse('InPost returned 0 points.');
         }
 
+        // Operating points on both sides: a list whose status field went missing or changed
+        // shape has the usual size but would switch every locker off in one run.
+        $fetchedOperating = count(array_filter(
+            $points,
+            static fn (array $point): bool => ($point['status'] ?? null) === PaczkomatPoint::STATUS_OPERATING,
+        ));
         $operating = PaczkomatPoint::query()->operating()->count();
 
-        if (!$this->option('force') && $operating > 0 && $fetched < $operating * (float) $minRatio) {
-            return $this->refuse("InPost returned {$fetched} points, below {$minRatio} of the {$operating} operating points stored. Re-run with --force if this is expected.");
+        if (!$this->option('force') && ($fetchedOperating === 0 || $fetchedOperating < $operating * (float) $minRatio)) {
+            return $this->refuse("InPost returned {$fetchedOperating} operating points ({$fetched} in total), below {$minRatio} of the {$operating} operating points stored. Re-run with --force if this is expected.");
         }
 
         $result = $synchronizer->apply($points);

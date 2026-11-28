@@ -22,7 +22,19 @@ final class PointsApiClient
     /** Far above the real list (~70 pages of 500); stops a runaway total_pages. */
     private const int MAX_PAGES = 2000;
 
+    /** Share of items without a usable name tolerated before the fetch counts as broken. */
+    private const float MAX_MALFORMED_SHARE = 0.01;
+
+    /** Share of the API's own count that must arrive, when it reports one. */
+    private const float MIN_COUNT_SHARE = 0.99;
+
     /**
+     * The list is complete only when every page arrives with the same total_pages, every page
+     * but the last is as full as page 1 (which shows the page size the API really uses), the
+     * last page is not empty, almost every item has a name, and, when the API reports a total
+     * count, almost all of it arrived. Anything else is a partial list that would mark real
+     * points non-operating, so it is refused.
+     *
      * @return array<string, array<string, mixed>> API items keyed by point name; empty when the API reports no pages
      *
      * @throws PointsFetchFailed
@@ -40,11 +52,35 @@ final class PointsApiClient
             throw PointsFetchFailed::invalidBody(1, "total_pages {$totalPages} is above ".self::MAX_PAGES);
         }
 
+        $pageSize = count($first['items']);
         $points = [];
-        $this->collect($points, $first['items']);
+        $received = 0;
+        $malformed = 0;
 
-        for ($page = 2; $page <= $totalPages; $page++) {
-            $this->collect($points, $this->fetchPage($page)['items']);
+        for ($page = 1; $page <= $totalPages; $page++) {
+            $body = $page === 1 ? $first : $this->fetchPage($page);
+            $items = $body['items'];
+
+            if ($body['total_pages'] !== $totalPages) {
+                throw PointsFetchFailed::incomplete("total_pages changed from {$totalPages} to {$body['total_pages']} on page {$page}");
+            }
+
+            if ($items === [] || ($page < $totalPages && count($items) < $pageSize)) {
+                throw PointsFetchFailed::incomplete('page '.$page.' of '.$totalPages.' has '.count($items).' items, page 1 had '.$pageSize);
+            }
+
+            $received += count($items);
+            $malformed += $this->collect($points, $items);
+        }
+
+        if ($malformed > $received * self::MAX_MALFORMED_SHARE) {
+            throw PointsFetchFailed::incomplete("{$malformed} of {$received} items have no usable name");
+        }
+
+        $reported = $first['count'];
+
+        if ($reported !== null && count($points) < $reported * self::MIN_COUNT_SHARE) {
+            throw PointsFetchFailed::incomplete(count($points)." points arrived, the API reports {$reported}");
         }
 
         return $points;
@@ -53,27 +89,30 @@ final class PointsApiClient
     /**
      * @param  array<string, array<string, mixed>>  $points
      * @param  list<mixed>  $items
+     * @return int items skipped because they have no usable name
      */
-    private function collect(array &$points, array $items): void
+    private function collect(array &$points, array $items): int
     {
+        $skipped = 0;
+
         foreach ($items as $item) {
-            if (!is_array($item)) {
-                continue;
-            }
+            $name = is_array($item) ? ($item['name'] ?? null) : null;
 
-            $name = $item['name'] ?? null;
+            if (!is_array($item) || !is_string($name) || trim($name) === '') {
+                $skipped++;
 
-            if (!is_string($name) || trim($name) === '') {
                 continue;
             }
 
             /** @var array<string, mixed> $item */
             $points[trim($name)] = $item;
         }
+
+        return $skipped;
     }
 
     /**
-     * @return array{total_pages: int, items: list<mixed>}
+     * @return array{total_pages: int, count: int|null, items: list<mixed>}
      *
      * @throws PointsFetchFailed
      */
@@ -95,7 +134,7 @@ final class PointsApiClient
     }
 
     /**
-     * @return array{total_pages: int, items: list<mixed>}
+     * @return array{total_pages: int, count: int|null, items: list<mixed>}
      *
      * @throws PointsFetchFailed
      */
@@ -122,7 +161,9 @@ final class PointsApiClient
             throw PointsFetchFailed::invalidBody($page, 'items missing or not a list');
         }
 
-        return ['total_pages' => $totalPages, 'items' => $items];
+        $count = $body['count'] ?? null;
+
+        return ['total_pages' => $totalPages, 'count' => is_int($count) && $count > 0 ? $count : null, 'items' => $items];
     }
 
     private function perPage(): int
