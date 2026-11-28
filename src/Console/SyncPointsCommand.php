@@ -1,0 +1,78 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Core45\InPost\Console;
+
+use Core45\InPost\Exceptions\PointsFetchFailed;
+use Core45\InPost\Models\PaczkomatPoint;
+use Core45\InPost\Points\PointsApiClient;
+use Core45\InPost\Points\PointsSynchronizer;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Refreshes paczkomat_points from the InPost points API.
+ *
+ * Fetches every page first; a failed or invalid page, an empty list or a list much smaller
+ * than the operating points already stored changes nothing and exits non-zero. A complete
+ * list is upserted by point name in one transaction; stored points missing from it become
+ * non-operating. The table is never truncated, so row ids and the picker survive a bad run.
+ */
+final class SyncPointsCommand extends Command
+{
+    protected $signature = 'inpost:sync-points
+        {--min-ratio=0.5 : Refuse when fewer than this share of the currently operating points is fetched (0-1)}
+        {--force : Apply the fetched list even when it is small}';
+
+    protected $description = 'Sync InPost points (parcel lockers) from the InPost API; changes nothing unless the fetch is complete';
+
+    public function handle(PointsApiClient $client, PointsSynchronizer $synchronizer): int
+    {
+        $minRatio = $this->option('min-ratio');
+
+        if (!is_numeric($minRatio) || (float) $minRatio < 0 || (float) $minRatio > 1) {
+            $this->error('--min-ratio must be a number from 0 to 1.');
+
+            return self::INVALID;
+        }
+
+        try {
+            $points = $client->fetchAll();
+        } catch (PointsFetchFailed $exception) {
+            return $this->refuse($exception->getMessage());
+        }
+
+        $fetched = count($points);
+
+        if ($fetched === 0) {
+            return $this->refuse('InPost returned 0 points.');
+        }
+
+        $operating = PaczkomatPoint::query()->operating()->count();
+
+        if (!$this->option('force') && $operating > 0 && $fetched < $operating * (float) $minRatio) {
+            return $this->refuse("InPost returned {$fetched} points, below {$minRatio} of the {$operating} operating points stored. Re-run with --force if this is expected.");
+        }
+
+        $result = $synchronizer->apply($points);
+
+        $this->info(sprintf(
+            'Synced %s InPost points: %s new, %s updated, %s marked non-operating.',
+            number_format($fetched, 0, ',', ' '),
+            number_format($result['created'], 0, ',', ' '),
+            number_format($result['updated'], 0, ',', ' '),
+            number_format($result['deactivated'], 0, ',', ' '),
+        ));
+
+        return self::SUCCESS;
+    }
+
+    private function refuse(string $reason): int
+    {
+        Log::warning('InPost points sync refused, stored points kept: '.$reason);
+        $this->error($reason.' Stored points kept unchanged.');
+
+        return self::FAILURE;
+    }
+}
