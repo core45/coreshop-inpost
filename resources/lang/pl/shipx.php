@@ -34,6 +34,8 @@ return [
         'insurance_currency' => 'InPost ubezpiecza paczki tylko w PLN; dla zamówień w innej walucie zostaw ubezpieczenie puste.',
         'reference_mismatch' => 'InPost ma już przesyłkę :id z tym numerem referencyjnym, ale z innymi danymi: :fields. Nie utworzono drugiej paczki. Anuluj przesyłkę :id w Managerze InPost (albo popraw zamówienie), a potem użyj „Ponów”.',
         'cod_not_on_delivery' => 'Pobranie jest możliwe tylko dla nieopłaconych zamówień płatnych przy odbiorze.',
+        'cancel_still_exists' => 'InPost odpowiedział „nie znaleziono” na anulowanie, ale przesyłka :id nadal istnieje (status :status). Nic nie zmieniono: sprawdź przesyłkę w Managerze InPost i spróbuj ponownie.',
+        'cancel_unconfirmed' => 'InPost odpowiedział „nie znaleziono” na anulowanie przesyłki :id, a jej stanu nie udało się sprawdzić (:error). Nic nie zmieniono: spróbuj ponownie za chwilę.',
     ],
 
     'dispatch' => [

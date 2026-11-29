@@ -34,6 +34,8 @@ return [
         'insurance_currency' => 'InPost insures parcels in PLN only; leave the insurance empty for orders in another currency.',
         'reference_mismatch' => 'InPost already has shipment :id with this reference, but with different data: :fields. No second parcel was created. Cancel shipment :id in the InPost Manager (or correct the order), then use Retry.',
         'cod_not_on_delivery' => 'Cash on delivery is only for unpaid orders paid on delivery.',
+        'cancel_still_exists' => 'InPost answered "not found" to the cancellation, but shipment :id still exists (status :status). Nothing was changed: check the shipment in the InPost Manager, then try again.',
+        'cancel_unconfirmed' => 'InPost answered "not found" to the cancellation of shipment :id, and its state could not be checked (:error). Nothing was changed: try again in a moment.',
     ],
 
     'dispatch' => [

@@ -300,8 +300,11 @@ final readonly class ShipXShipments
     }
 
     /**
-     * ShipX deletes a cancelled shipment, so a 404 (an earlier cancel whose answer was lost, or
-     * one made in the InPost Manager) counts as cancelled.
+     * ShipX deletes a cancelled shipment, so a 404 can mean an earlier cancel whose answer was
+     * lost, or one made in the InPost Manager. It can also be a transient routing error, so it
+     * is confirmed with GET /v1/shipments/{id}: only a second 404 (or a shipment ShipX shows as
+     * 'canceled') counts as cancelled; a live shipment or a failed GET refuses with an error and
+     * changes nothing.
      *
      * @return bool false when ShipX refuses (no longer cancellable)
      *
@@ -309,11 +312,13 @@ final readonly class ShipXShipments
      */
     public function cancel(Shipment $shipment): bool
     {
+        $externalId = (string) $shipment->external_id;
+
         try {
-            $this->client->cancelShipment((string) $shipment->external_id);
+            $this->client->cancelShipment($externalId);
         } catch (ShipXException $exception) {
             if ($exception->httpStatus === 404) {
-                return true;
+                return $this->confirmGone($externalId);
             }
 
             if (in_array($exception->httpStatus, [400, 409, 422], true)) {
@@ -324,6 +329,33 @@ final readonly class ShipXShipments
         }
 
         return true;
+    }
+
+    /**
+     * The GET behind a DELETE answered 404: true when ShipX does not know the shipment either,
+     * or shows it canceled.
+     *
+     * @throws ShipmentOperationFailed when the shipment still exists or its state is unknown
+     */
+    private function confirmGone(string $externalId): bool
+    {
+        try {
+            $body = $this->client->shipment($externalId);
+        } catch (ShipXException $exception) {
+            if ($exception->httpStatus === 404) {
+                return true;
+            }
+
+            throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.cancel_unconfirmed', ['id' => $externalId, 'error' => $exception->adminMessage()]));
+        }
+
+        $status = is_string($body['status'] ?? null) ? $body['status'] : '-';
+
+        if ($status === 'canceled') {
+            return true;
+        }
+
+        throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.cancel_still_exists', ['id' => $externalId, 'status' => $status]));
     }
 
     /**
