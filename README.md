@@ -71,6 +71,37 @@ with plain `LIKE` (same SQL on MySQL and SQLite) and dispatches
 `{handler: 'inpost_locker', code}`. It dispatches `delivery-point-clear` when cleared.
 Translations live under `inpost::messages` (`resources/lang/{en,pl}`).
 
+## Returns (InPost Returns API, optional per client)
+
+On only while `INPOST_RETURNS_CLIENT_ID`, `INPOST_RETURNS_CLIENT_SECRET` and
+`INPOST_RETURNS_ORGANIZATION_ID` (the Returns organization UUID, not the ShipX id) are set; otherwise
+the Create return action stays hidden and `shipping:doctor` reports `inpost.returns_not_configured`
+as passed. `INPOST_RETURNS_SANDBOX=true` uses `https://stage-api.inpost-group.com`.
+`INPOST_RETURNS_DROP_OFF_CODE` (default true) picks a drop-off code for a parcel locker or a printable
+label; `INPOST_RETURNS_EXPIRATION_DAYS` (default 14, at least 7) sets the expiry.
+
+- **Client** (`Returns\ReturnsClient`): OAuth2 `client_credentials` (Basic auth, scopes
+  `api:returns:read api:returns:write`); the token is cached encrypted until 60 s before `expires_in`; a
+  401 drops it and repeats the call once. Every call has its own `X-Request-ID`; nothing is logged.
+- **Create return** is offered for a delivered or ready-for-pickup outbound InPost shipment without an
+  open return. The customer is the sender (order email, phone in E.164: Polish 9-digit numbers get
+  `+48`), `references.orderNumber` is the order number and `references.clientId` the return row id.
+  A refusal (4xx), missing customer data or a failed token request marks the return Failed (Create return
+  is offered again); a timeout or 5xx keeps it open with the outcome unknown, and Retry on the return row
+  opens after 10 minutes. The API has no lookup, so that Retry may leave a second, unused return at InPost.
+- **Customer mail** (`ReturnCreatedNotification`, queued, en/pl): the drop-off code, or a temporary signed
+  link to `GET /inpost/returns/{shipment}/label` (valid until the return expires, at most 60 days;
+  `no-store`; unsigned or expired → 403), plus the tracking number and expiry. InPost's own
+  `labelUrl` is never stored or mailed.
+- **Tracking**: returns are tracked by tracking number through the public ShipX tracking endpoint (no
+  token needed), on Refresh and in `inpost:refresh-shipments`. They never change the order status, and
+  cannot be cancelled or picked up.
+- **Privacy**: the customer's name, email and phone go to InPost (`api.inpost-group.com`).
+
+**Not verified against the live API yet** (no Returns credentials): the token request, the create payload
+as sent, `dropOffCode`/`trackingNumber` in the 201 itself, the label `Accept` value and whether drop-off
+code returns have a label, and whether ShipX tracking knows parcels created through the Returns API.
+
 ## Tests
 
 See `tests/README.md`: the tests run in the host suite under `tests/Feature/Shipping/InPost/`.
