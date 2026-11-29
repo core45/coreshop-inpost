@@ -19,6 +19,7 @@ use Core45\InPost\Shipments\ShipXShipments;
 use Core45\InPost\ShipX\ShipXClient;
 use Core45\InPost\ShipX\ShipXException;
 use Core45\InPost\ShipX\ShipXStatusMap;
+use Core45\InPost\Support\QueueConnection;
 use Core45\InPost\Support\SyncSchedule;
 use Core45\Shipping\Contracts\Capabilities\CancelsShipments;
 use Core45\Shipping\Contracts\Capabilities\CreatesShipments;
@@ -79,6 +80,9 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
 
     /** 5 000 PLN in grosze; used when config('inpost.cod.max_amount') is unusable. */
     public const int DEFAULT_COD_MAX_AMOUNT = 500000;
+
+    /** Seconds shipping:doctor waits for ShipX, so a hanging API cannot stall the report. */
+    public const int DOCTOR_TIMEOUT_SECONDS = 5;
 
     /** The points API has no country field and serves Polish points only. */
     private const string COUNTRY = 'PL';
@@ -195,12 +199,15 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
      */
     public static function codLimit(InPostSettings $settings): int
     {
-        $fromSettings = $settings->codMaxAmount();
+        return $settings->codMaxAmount() ?? self::configuredCodLimit();
+    }
 
-        if ($fromSettings !== null) {
-            return $fromSettings;
-        }
-
+    /**
+     * config('inpost.cod.max_amount') in grosze, else DEFAULT_COD_MAX_AMOUNT: the limit while
+     * the settings page has none.
+     */
+    public static function configuredCodLimit(): int
+    {
         $configured = config('inpost.cod.max_amount');
 
         if (!is_numeric($configured) || (int) $configured <= 0) {
@@ -637,13 +644,31 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
             $this->pickupCheck($settings),
             $this->webhookCheck(),
             $this->trustedProxiesCheck(),
+            $this->queueCheck(),
         ]));
+    }
+
+    private function queueCheck(): ?DoctorCheck
+    {
+        if (!QueueConnection::isSync()) {
+            return null;
+        }
+
+        return new DoctorCheck(
+            id: 'inpost.shipx_queue_sync',
+            passed: false,
+            severity: DoctorSeverity::Warning,
+            message: 'The queue runs jobs synchronously (QUEUE_CONNECTION=sync): new ShipX shipments are not polled until confirmed, and webhook re-reads run inside the webhook request. Status changes still arrive through the webhook and the scheduled inpost:refresh-shipments.',
+            file: '.env',
+            anchor: 'QUEUE_CONNECTION',
+            fix: 'Set QUEUE_CONNECTION to database or redis and keep a queue worker running (php artisan queue:work, or Horizon).',
+        );
     }
 
     private function organizationCheck(): ?DoctorCheck
     {
         try {
-            app(ShipXClient::class)->organization();
+            app(ShipXClient::class)->organization(self::DOCTOR_TIMEOUT_SECONDS);
         } catch (ShipXException $exception) {
             return new DoctorCheck(
                 id: 'inpost.shipx_organization',
@@ -670,10 +695,10 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
         return new DoctorCheck(
             id: 'inpost.shipx_sender_incomplete',
             passed: false,
-            severity: DoctorSeverity::Error,
-            message: 'The InPost sender data is incomplete; missing: '.implode(', ', $missing).'.',
+            severity: DoctorSeverity::Warning,
+            message: 'The InPost sender data is incomplete, so shipments are sent without a sender and ShipX uses the organization\'s own data from the InPost Manager; missing: '.implode(', ', $missing).'.',
             anchor: InPostSettings::SENDER_PREFIX,
-            fix: 'Fill in the sender section on the InPost settings page in the admin panel.',
+            fix: 'Fill in the sender section on the InPost settings page in the admin panel, or check the organization data in the InPost Manager.',
         );
     }
 

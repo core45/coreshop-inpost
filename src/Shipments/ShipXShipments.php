@@ -558,7 +558,7 @@ final readonly class ShipXShipments
 
     /**
      * The settings page's sender, or null while it is incomplete (ShipX then uses the
-     * organization's own data; shipping:doctor fails until it is complete).
+     * organization's own data; shipping:doctor warns until it is complete).
      *
      * @return array<string, mixed>|null
      */

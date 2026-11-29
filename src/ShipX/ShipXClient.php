@@ -130,13 +130,14 @@ final class ShipXClient
     }
 
     /**
+     * @param  int|null  $timeoutSeconds  Overrides inpost.shipx.timeout (shipping:doctor waits less).
      * @return array<string, mixed>
      *
      * @throws ShipXException
      */
-    public function organization(): array
+    public function organization(?int $timeoutSeconds = null): array
     {
-        return $this->json($this->send('get', $this->organizationPath('')));
+        return $this->json($this->send('get', $this->organizationPath(''), timeoutSeconds: $timeoutSeconds));
     }
 
     /**
@@ -173,15 +174,16 @@ final class ShipXClient
     /**
      * @param  array<string, mixed>  $data  Query for GET and DELETE, JSON body otherwise.
      * @param  string  $accept  Accept header: JSON, or anything for label files.
+     * @param  int|null  $timeoutSeconds  null: inpost.shipx.timeout
      *
      * @throws ShipXException
      */
-    private function send(string $method, string $path, array $data = [], string $accept = 'application/json'): Response
+    private function send(string $method, string $path, array $data = [], string $accept = 'application/json', ?int $timeoutSeconds = null): Response
     {
         $token = self::token() ?? throw ShipXException::notConfigured();
 
         try {
-            $response = $this->request($token, $accept)->send(strtoupper($method), $path, in_array($method, ['get', 'delete'], true)
+            $response = $this->request($token, $accept, $timeoutSeconds)->send(strtoupper($method), $path, in_array($method, ['get', 'delete'], true)
                 ? ['query' => $data]
                 : ['json' => $data]);
         } catch (ConnectionException $exception) {
@@ -195,13 +197,13 @@ final class ShipXClient
         return $response;
     }
 
-    private function request(string $token, string $accept): PendingRequest
+    private function request(string $token, string $accept, ?int $timeoutSeconds): PendingRequest
     {
         return Http::baseUrl(self::baseUrl())
             ->withToken($token)
             ->accept($accept)
             ->withHeaders(['X-Request-ID' => (string) Str::uuid()])
-            ->timeout(max(1, (int) config('inpost.shipx.timeout', 20)))
+            ->timeout(max(1, $timeoutSeconds ?? (int) config('inpost.shipx.timeout', 20)))
             ->connectTimeout(max(1, (int) config('inpost.shipx.connect_timeout', 5)));
     }
 

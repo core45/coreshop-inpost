@@ -25,6 +25,7 @@ use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\EmbeddedSchema;
 use Filament\Schemas\Components\Form;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\Gate;
@@ -33,7 +34,8 @@ use Illuminate\Support\Facades\Gate;
  * The per-client InPost values (D5, D7, D8): sending method and drop-off point, sender and
  * pickup data, parcel size, labels, insurance, cash on delivery and the order status sync.
  * Stored in system_settings (inpost.* keys and shipping.order_status_sync) with config
- * fallbacks; secrets stay in .env and are never shown here.
+ * fallbacks; only values that differ from the config default are stored, and an emptied field
+ * goes back to it (InPostSettings::save()). Secrets stay in .env and are never shown here.
  *
  * Guarded like ManageSettings: the SystemSetting update ability (Update:SystemSetting),
  * checked again inside save().
@@ -156,14 +158,15 @@ final class InPostSettingsPage extends Page implements HasForms
                     ->schema([
                         Toggle::make('cod_enabled')
                             ->label(__('inpost::settings.fields.cod_enabled'))
-                            ->inline(false),
+                            ->inline(false)
+                            ->live(),
                         TextInput::make('cod_max_amount')
                             ->label(__('inpost::settings.fields.cod_max_amount'))
                             ->helperText(__('inpost::settings.help.cod_max_amount'))
                             ->numeric()
                             ->minValue(0.01)
                             ->step(0.01)
-                            ->required()
+                            ->required(fn (Get $get): bool => (bool) $get('cod_enabled'))
                             ->suffix(InPostLockerHandler::CASH_ON_DELIVERY_CURRENCY),
                     ]),
                 Section::make(__('inpost::settings.sections.sender'))

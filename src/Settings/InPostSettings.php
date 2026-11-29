@@ -9,6 +9,7 @@ use Core45\InPost\Enums\LabelFormat;
 use Core45\InPost\Enums\LabelType;
 use Core45\InPost\Enums\ParcelTemplate;
 use Core45\InPost\Enums\SendingMethod;
+use Core45\InPost\Handlers\InPostLockerHandler;
 use Core45\Shipping\Shipments\OrderStatusSyncSetting;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,10 @@ use Illuminate\Support\Facades\DB;
  * system-settings-db loads every system_settings row into config('system-settings') keyed by
  * its literal key, so these dotted keys are read from that array directly (see
  * OrderStatusSyncSetting). An empty value means "not set": the config default applies.
+ *
+ * save() stores only values that differ from those defaults (defaults()); an empty value or
+ * one equal to its default removes the row. So a later .env or config change (D5) still
+ * reaches every field the admin did not deliberately change.
  *
  * Secrets never live here (system_settings values are plain text): the ShipX token and the
  * webhook secret stay in .env.
@@ -200,7 +205,41 @@ final class InPostSettings
     }
 
     /**
-     * Writes the given keys to system_settings ('' stores "unset") and makes them visible to
+     * The value each settings-page key has while nothing is stored, in the form save() gets
+     * it: enum values, grosze, '1'/'0', '' for none.
+     *
+     * @return array<string, string> setting key => default
+     */
+    public function defaults(): array
+    {
+        $defaults = [
+            self::SENDING_METHOD => (SendingMethod::tryFrom((string) config('inpost.shipments.sending_method')) ?? SendingMethod::ParcelLocker)->value,
+            self::DROPOFF_POINT => strtoupper(self::nonEmpty(config('inpost.shipments.dropoff_point')) ?? ''),
+            self::PARCEL_TEMPLATE => (ParcelTemplate::tryFrom((string) config('inpost.shipments.parcel_template')) ?? ParcelTemplate::Small)->value,
+            self::LABEL_FORMAT => (LabelFormat::tryFrom((string) config('inpost.shipx.label_format')) ?? LabelFormat::Pdf)->value,
+            self::LABEL_TYPE => (LabelType::tryFrom((string) config('inpost.shipx.label_type')) ?? LabelType::Normal)->value,
+            self::INSURANCE_AMOUNT => (string) (self::positiveInt(config('inpost.shipments.insurance_amount')) ?? ''),
+            self::COD_ENABLED => config('inpost.cod.enabled', true) ? '1' : '0',
+            self::COD_MAX_AMOUNT => (string) InPostLockerHandler::configuredCodLimit(),
+            // OrderStatusSyncSetting::isEnabled() without a stored value.
+            OrderStatusSyncSetting::KEY => (filter_var(config('coreshop-shipping.order_status_sync', true), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true) ? '1' : '0',
+        ];
+
+        foreach ([self::SENDER_PREFIX => [self::SENDER_FIELDS, 'inpost.shipments.sender'], self::PICKUP_PREFIX => [self::PICKUP_FIELDS, 'inpost.shipments.pickup']] as $prefix => [$fields, $configKey]) {
+            $group = config($configKey);
+            $group = is_array($group) ? $group : [];
+
+            foreach ($fields as $field) {
+                $defaults[$prefix.$field] = self::nonEmpty($group[$field] ?? null) ?? '';
+            }
+        }
+
+        return $defaults;
+    }
+
+    /**
+     * Stores the given keys in system_settings, except those that are empty or equal to their
+     * default (defaults()): their rows are removed, so the config default applies. Visible to
      * this request and, through the cleared cache, to the next ones.
      *
      * @param  array<string, string>  $values  setting key => value
@@ -208,8 +247,17 @@ final class InPostSettings
      */
     public function save(array $values, array $names = []): void
     {
-        DB::transaction(static function () use ($values, $names): void {
-            foreach ($values as $key => $value) {
+        $defaults = $this->defaults();
+        $values = array_map(trim(...), $values);
+        $stored = array_filter($values, static fn (string $value, string $key): bool => $value !== '' && $value !== ($defaults[$key] ?? null), ARRAY_FILTER_USE_BOTH);
+        $removed = array_keys(array_diff_key($values, $stored));
+
+        DB::transaction(static function () use ($stored, $removed, $names): void {
+            if ($removed !== []) {
+                SystemSetting::query()->whereIn('key', $removed)->delete();
+            }
+
+            foreach ($stored as $key => $value) {
                 SystemSetting::query()->updateOrCreate(
                     ['key' => $key],
                     ['name' => $names[$key] ?? $key, 'value' => $value, 'description' => 'Managed by the InPost settings page (core45/coreshop-inpost).'],
@@ -220,7 +268,8 @@ final class InPostSettings
         Cache::forget('system-settings');
 
         $current = config('system-settings');
-        config(['system-settings' => [...(is_array($current) ? $current : []), ...$values]]);
+        $current = array_diff_key(is_array($current) ? $current : [], array_flip($removed));
+        config(['system-settings' => [...$current, ...$stored]]);
     }
 
     /**
