@@ -364,6 +364,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
                 message: 'The InPost locker checks could not run (missing table or column?): '.$exception->getMessage(),
                 anchor: 'inpost_locker',
                 fix: 'Run php artisan migrate --pretend, then php artisan migrate, then re-run php artisan shipping:doctor.',
+                installSection: 'Migrations',
             ), ...$leftovers];
         }
     }
@@ -396,6 +397,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
                 file: $modelFiles[0],
                 anchor: self::HOST_MODEL,
                 fix: 'Use Core45\\InPost\\Models\\PaczkomatPoint (same paczkomat_points table) and its factory, whose inactive() state is nonOperating(); then delete '.self::HOST_MODEL_FILE.', its factory and its policy (the package maps its own).',
+                installSection: 'Host adoption',
             );
         }
 
@@ -410,6 +412,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
                 file: $pickerFiles[0],
                 anchor: self::HOST_PICKER_NAMES[0],
                 fix: 'Mount the picker from the handler (<livewire:dynamic-component :is="$handler->pickerComponent()" />, which gives '.InPostLockerPicker::NAME.'), then delete the old component class and its blade view.',
+                installSection: 'Host adoption',
             );
         }
 
@@ -533,6 +536,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
             message: 'Active shippings row(s) named "Paczkomat" have no handler, so customers can order them without choosing a locker: ids '.implode(', ', $unboundIds).'.',
             anchor: 'inpost_locker',
             fix: 'Bind the row: php artisan inpost:install --dry-run, then php artisan inpost:install --shipping-id=N.',
+            installSection: 'Bind the row',
         );
     }
 
@@ -549,6 +553,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
             message: "No shippings row has handler 'inpost_locker', so the locker method is not offered at checkout.",
             anchor: 'inpost_locker',
             fix: 'php artisan inpost:install --dry-run, then php artisan inpost:install --shipping-id=N (or --create).',
+            installSection: 'Bind the row',
         );
     }
 
@@ -565,6 +570,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
             message: 'paczkomat_points has no operating rows, so no locker can be chosen.',
             anchor: SyncSchedule::COMMAND,
             fix: 'Run php artisan inpost:sync-points.',
+            installSection: 'Points sync and schedule',
         );
     }
 
@@ -582,6 +588,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
             file: '.env',
             anchor: 'INPOST_SYNC_CRON',
             fix: 'Set INPOST_SYNC_CRON to a five-field cron expression, e.g. "0 3 * * *", or remove it.',
+            installSection: 'Points sync and schedule',
         );
     }
 
@@ -613,6 +620,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
             message: 'The InPost points were last synced at '.$lastSyncedAt->toDateTimeString().', more than twice the schedule interval ago.'.$disabled,
             anchor: SyncSchedule::COMMAND,
             fix: 'Run php artisan inpost:sync-points and read its output; check that php artisan schedule:run is called every minute.',
+            installSection: 'Points sync and schedule',
         );
     }
 
@@ -629,6 +637,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
             message: 'The Livewire component '.InPostLockerPicker::NAME.' is not registered, so checkout cannot show the locker picker.',
             anchor: InPostLockerPicker::NAME,
             fix: 'Make sure Core45\\InPost\\InPostServiceProvider is loaded (php artisan package:discover) and Livewire is installed.',
+            installSection: 'Composer',
         );
     }
 
@@ -653,6 +662,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
                 file: '.env',
                 anchor: 'INPOST_SHIPX_TOKEN',
                 fix: 'Paste the ShipX API token and organization id from the InPost Manager (Moje konto > API) into .env.',
+                installSection: 'ShipX credentials',
             )];
         }
 
@@ -665,6 +675,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
                 file: '.env',
                 anchor: $token === null ? 'INPOST_SHIPX_TOKEN' : 'INPOST_SHIPX_ORGANIZATION_ID',
                 fix: 'Set both values from the InPost Manager (Moje konto > API), or remove both.',
+                installSection: 'ShipX credentials',
             )];
         }
 
@@ -700,6 +711,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
                 file: '.env',
                 anchor: 'INPOST_RETURNS_CLIENT_ID',
                 fix: 'Only for a shop with an InPost Returns agreement: ask the InPost Integration Team or Account Manager for client credentials with the scopes api:returns:read and api:returns:write.',
+                installSection: 'Returns',
             )];
         }
 
@@ -712,6 +724,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
                 file: '.env',
                 anchor: $missing[0],
                 fix: 'Set all three values from the InPost Integration Team, or remove all three.',
+                installSection: 'Returns',
             )];
         }
 
@@ -724,6 +737,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
                 file: '.env',
                 anchor: 'INPOST_RETURNS_ORGANIZATION_ID',
                 fix: 'Paste the organization UUID InPost gave with the Returns credentials.',
+                installSection: 'Returns',
             )];
         }
 
@@ -750,6 +764,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
                 fix: $refused
                     ? 'Check INPOST_RETURNS_CLIENT_ID, INPOST_RETURNS_CLIENT_SECRET and INPOST_RETURNS_SANDBOX (stage credentials only work with INPOST_RETURNS_SANDBOX=true), and that the client has the scopes api:returns:read and api:returns:write.'
                     : 'InPost did not answer; run php artisan shipping:doctor again later.',
+                installSection: 'Returns',
             );
         }
 
@@ -770,6 +785,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
             file: '.env',
             anchor: 'INPOST_RETURNS_EXPIRATION_DAYS',
             fix: 'Set INPOST_RETURNS_EXPIRATION_DAYS to 7 or more, or remove it (default 14).',
+            installSection: 'Returns',
         );
     }
 
@@ -787,6 +803,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
             file: '.env',
             anchor: 'QUEUE_CONNECTION',
             fix: 'Set QUEUE_CONNECTION to database or redis and keep a queue worker running (php artisan queue:work, or Horizon).',
+            installSection: 'Queue',
         );
     }
 
@@ -803,6 +820,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
                 file: '.env',
                 anchor: 'INPOST_SHIPX_ORGANIZATION_ID',
                 fix: 'Check the token, the organization id and INPOST_SHIPX_SANDBOX (a sandbox token only works with INPOST_SHIPX_SANDBOX=true).',
+                installSection: 'ShipX credentials',
             );
         }
 
@@ -824,6 +842,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
             message: 'The InPost sender data is incomplete, so shipments are sent without a sender and ShipX uses the organization\'s own data from the InPost Manager; missing: '.implode(', ', $missing).'.',
             anchor: InPostSettings::SENDER_PREFIX,
             fix: 'Fill in the sender section on the InPost settings page in the admin panel, or check the organization data in the InPost Manager.',
+            installSection: 'InPost settings page',
         );
     }
 
@@ -842,6 +861,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
             message: 'The default sending method is courier pickup, but the pickup address is incomplete; missing: '.implode(', ', $missing).'.',
             anchor: InPostSettings::PICKUP_PREFIX,
             fix: 'Fill in the pickup section on the InPost settings page.',
+            installSection: 'InPost settings page',
         );
     }
 
@@ -858,6 +878,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
                 file: '.env',
                 anchor: 'INPOST_SHIPX_WEBHOOK_SECRET',
                 fix: "Set INPOST_SHIPX_WEBHOOK_SECRET to a long random value (php -r 'echo bin2hex(random_bytes(24));') and paste the webhook URL into the InPost Manager.",
+                installSection: 'Webhook',
             );
         }
 
@@ -870,6 +891,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
                 file: '.env',
                 anchor: 'INPOST_SHIPX_WEBHOOK_SECRET',
                 fix: "Use a hex value: php -r 'echo bin2hex(random_bytes(24));'",
+                installSection: 'Webhook',
             );
         }
 
@@ -880,6 +902,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
             message: 'Paste this webhook URL into the InPost Manager (Moje konto > API > Webhook), with the value of INPOST_SHIPX_WEBHOOK_SECRET in place of the placeholder: '
                 .url('/webhooks/inpost/shipx').'/{INPOST_SHIPX_WEBHOOK_SECRET}',
             anchor: 'INPOST_SHIPX_WEBHOOK_SECRET',
+            installSection: 'Webhook',
         );
     }
 
@@ -909,6 +932,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
             file: '.env',
             anchor: 'TRUSTED_PROXIES',
             fix: 'List the proxy or CDN addresses explicitly in TRUSTED_PROXIES (comma-separated IPs or CIDR ranges).',
+            installSection: 'Webhook',
         );
     }
 }
