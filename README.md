@@ -165,6 +165,7 @@ with every offer unavailable and ids the shop already gave up on, including a re
 `meta['previous_external_ids']`), so a Retry after a lost answer never creates a second parcel; if that
 lookup fails at all, nothing is posted. A hit whose target point, parcel size, COD or insurance differs
 is refused with an error naming it; nothing is posted. The Failed row keeps the id in `meta['conflicting_external_id']` and offers two actions: "Adopt InPost shipment :id" (re-reads it with `GET /v1/shipments/{id}`, refuses cancelled, rejected or other-reference ones, then takes over its point, size and amounts) and "Ignore shipment :id" (Retry then creates a new parcel). Cancelling it in the InPost Manager, then Retry, also works.
+A reference listing that is malformed, or incomplete (more entries announced than returned within 10 pages of 100), keeps "outcome unknown" and never creates a parcel. COD is sent only for a line that collects on delivery and only up to what the order's other active parcels leave of the order total (see the shipping-core README).
 A 4xx on create is stored as Failed with InPost's message; a timeout or 5xx leaves the row claimed with
 "outcome unknown". Insurance is offered and sent in PLN only. The parcel size is the
 smallest A/B/C that fits the products (`width_mm`, `height_mm`, `depth_mm`, `unit_weight_g`) when the
