@@ -22,7 +22,8 @@ use Throwable;
  *    an empty secret, or one the route pattern could never match (16 to 200 letters, digits,
  *    "-" or "_"), switches the webhook off (404 for everyone);
  * 2. the client IP ($request->ip(), as resolved by TrustProxies from an explicit
- *    TRUSTED_PROXIES list; an IPv4-mapped IPv6 address counts as its IPv4 address) must be
+ *    TRUSTED_PROXIES list; an IPv4-mapped IPv6 address, dotted or hexadecimal, counts as its
+ *    IPv4 address) must be
  *    inside INPOST_SHIPX_WEBHOOK_CIDR, else 403;
  * 3. the payload is only a trigger: its shipment id or tracking number selects one of our
  *    InPost shipments, which a queued RefreshShipXShipment job (unique per shipment) then
@@ -72,14 +73,29 @@ final class ShipXWebhookController
             return false;
         }
 
-        // "::ffff:91.216.25.17" (a dual-stack socket) is the IPv4 client 91.216.25.17.
-        if (str_starts_with(strtolower($ip), '::ffff:') && filter_var(substr($ip, 7), FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-            $ip = substr($ip, 7);
-        }
-
+        $ip = self::unmappedIp($ip);
         $ranges = array_values(array_filter(array_map(trim(...), explode(',', (string) config('inpost.shipx.webhook_cidr', '91.216.25.0/24')))));
 
         return $ranges !== [] && IpUtils::checkIp($ip, $ranges);
+    }
+
+    /**
+     * An IPv4-mapped IPv6 address (a dual-stack socket) as the IPv4 client it is, in any of its
+     * spellings: "::ffff:91.216.25.17", "::ffff:5bd8:1911", "0:0:0:0:0:ffff:5bd8:1911". Not
+     * left to IpUtils, whose handling of mapped addresses differs between Symfony versions.
+     * Anything else (the translated form ::ffff:0:a.b.c.d included) is returned unchanged.
+     */
+    public static function unmappedIp(string $ip): string
+    {
+        $packed = @inet_pton($ip);
+
+        if ($packed === false || strlen($packed) !== 16 || !str_starts_with($packed, str_repeat("\0", 10)."\xff\xff")) {
+            return $ip;
+        }
+
+        $ipv4 = inet_ntop(substr($packed, 12));
+
+        return $ipv4 === false ? $ip : $ipv4;
     }
 
     private function shipmentFor(Request $request): ?Shipment
