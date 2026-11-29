@@ -184,7 +184,7 @@ final readonly class ShipXShipments
                 return $this->trackingHistory($this->client->tracking($trackingNumber));
             } catch (ShipXException $exception) {
                 if ($exception->httpStatus !== 404) {
-                    throw ShipmentOperationFailed::carrier($exception->adminMessage());
+                    throw ShipmentOperationFailed::carrier($exception->adminMessage(), transient: !$exception->isRejection());
                 }
 
                 if ($shipment->status !== ShipmentStatus::Confirmed || $this->hasTrackingHistory($shipment)) {
@@ -196,7 +196,7 @@ final readonly class ShipXShipments
         try {
             $body = $this->client->shipment($externalId);
         } catch (ShipXException $exception) {
-            throw ShipmentOperationFailed::carrier($exception->adminMessage());
+            throw ShipmentOperationFailed::carrier($exception->adminMessage(), transient: !$exception->isRejection());
         }
 
         return $this->shipmentState($shipment, $externalId, $body);
@@ -223,7 +223,7 @@ final readonly class ShipXShipments
                 return new TrackingResult([]);
             }
 
-            throw ShipmentOperationFailed::carrier($exception->adminMessage());
+            throw ShipmentOperationFailed::carrier($exception->adminMessage(), transient: !$exception->isRejection());
         }
     }
 

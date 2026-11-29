@@ -18,8 +18,9 @@ use Illuminate\Support\Facades\Log;
  *
  * Unique per shipment until it starts: a burst of calls for one parcel queues one re-read,
  * while a call that arrives during the re-read queues the next one (ShipX may have moved on).
- * A ShipX error is logged and dropped: the scheduled inpost:refresh-shipments picks the
- * change up.
+ * ShipX unreachable, timing out or answering 5xx (a transient failure) re-queues the job with
+ * backoff(); a refusal (4xx), or a transient failure on the last attempt, is logged and
+ * dropped: the scheduled inpost:refresh-shipments picks the change up.
  */
 final class RefreshShipXShipment implements ShouldBeUniqueUntilProcessing, ShouldQueue
 {
@@ -40,7 +41,8 @@ final class RefreshShipXShipment implements ShouldBeUniqueUntilProcessing, Shoul
     }
 
     /**
-     * Seconds between attempts that ended in an exception (a database error).
+     * Seconds before the next attempt, after a transient ShipX failure (released) or an
+     * exception (a database error).
      *
      * @return list<int>
      */
@@ -63,6 +65,13 @@ final class RefreshShipXShipment implements ShouldBeUniqueUntilProcessing, Shoul
         try {
             $shipments->refresh($shipment);
         } catch (ShipmentOperationFailed $exception) {
+            if ($exception->transient && $this->attempts() < $this->tries) {
+                $backoff = $this->backoff();
+                $this->release($backoff[min($this->attempts(), count($backoff)) - 1]);
+
+                return;
+            }
+
             Log::warning('inpost: ShipX webhook re-fetch failed', ['shipment_id' => $shipment->id, 'message' => mb_substr($exception->getMessage(), 0, 300)]);
         }
     }
