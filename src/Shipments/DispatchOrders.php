@@ -97,23 +97,29 @@ final readonly class DispatchOrders
      * Drops a pending claim whose answer was lost, after the admin checked in the InPost
      * Manager that no pickup was ordered. A claim that got its dispatch order id meanwhile, or
      * whose call may still be running (canClearPending()), is kept.
+     *
+     * @return bool whether a claim was cleared
      */
-    public function clearPending(Shipment $shipment): void
+    public function clearPending(Shipment $shipment): bool
     {
-        DB::transaction(static function () use ($shipment): void {
+        return DB::transaction(static function () use ($shipment): bool {
             $locked = Shipment::query()->whereKey($shipment->getKey())->lockForUpdate()->first();
 
             if (!$locked instanceof Shipment) {
-                return;
+                return false;
             }
 
-            if (self::canClearPending($locked)) {
+            $cleared = self::canClearPending($locked);
+
+            if ($cleared) {
                 $meta = $locked->meta ?? [];
                 unset($meta['dispatch_order']);
                 $locked->forceFill(['meta' => $meta])->save();
             }
 
             $shipment->setRawAttributes($locked->getAttributes(), true);
+
+            return $cleared;
         });
     }
 

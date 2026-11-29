@@ -63,6 +63,7 @@ return [
             'refreshed' => 'Pickup refreshed',
             'failed' => 'The courier pickup did not work',
             'cleared' => 'Pickup claim cleared: the parcel can be ordered again',
+            'not_cleared' => 'Nothing was cleared: the pickup got its InPost answer or was cleared meanwhile. Refresh the list.',
         ],
         'errors' => [
             'count' => 'Select between 1 and :max parcels.',

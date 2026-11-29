@@ -63,6 +63,7 @@ return [
             'refreshed' => 'Odbiór odświeżony',
             'failed' => 'Zamówienie odbioru kurierskiego nie powiodło się',
             'cleared' => 'Blokada odbioru usunięta: paczkę można zamówić ponownie',
+            'not_cleared' => 'Nic nie usunięto: odbiór dostał w międzyczasie odpowiedź InPost albo został już odblokowany. Odśwież listę.',
         ],
         'errors' => [
             'count' => 'Zaznacz od 1 do :max paczek.',

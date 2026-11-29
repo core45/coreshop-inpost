@@ -128,7 +128,12 @@ final class InPostDispatchOrders extends Page implements HasTable
                     ->visible(fn (Shipment $record): bool => DispatchOrders::canClearPending($record))
                     ->authorize(fn (Shipment $record): bool => Gate::allows('update', $record))
                     ->action(function (Shipment $record): void {
-                        app(DispatchOrders::class)->clearPending($record);
+                        if (!app(DispatchOrders::class)->clearPending($record)) {
+                            // Its dispatch order id arrived, or another admin cleared it meanwhile.
+                            Notification::make()->title(__('inpost::shipx.dispatch.notifications.not_cleared'))->warning()->send();
+
+                            return;
+                        }
 
                         Notification::make()->title(__('inpost::shipx.dispatch.notifications.cleared'))->success()->send();
                     }),
