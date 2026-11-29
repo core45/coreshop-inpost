@@ -32,6 +32,7 @@ return [
         'receiver_email' => 'The order has no customer email, which InPost needs for a locker parcel.',
         'receiver_phone' => 'The order has no valid Polish mobile number (9 digits), which InPost needs for a locker parcel.',
         'insurance_currency' => 'InPost insures parcels in PLN only; leave the insurance empty for orders in another currency.',
+        'reference_mismatch' => 'InPost already has shipment :id with this reference, but with different data: :fields. No second parcel was created. Cancel shipment :id in the InPost Manager (or correct the order), then use Retry.',
         'cod_not_on_delivery' => 'Cash on delivery is only for unpaid orders paid on delivery.',
     ],
 

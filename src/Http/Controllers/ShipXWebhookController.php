@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Core45\InPost\Http\Controllers;
 
 use Core45\InPost\Handlers\InPostLockerHandler;
-use Core45\Shipping\Exceptions\ShipmentOperationFailed;
+use Core45\InPost\Jobs\RefreshShipXShipment;
 use Core45\Shipping\Models\Shipment;
-use Core45\Shipping\Shipments\ShipmentService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\IpUtils;
+use Throwable;
 
 /**
  * ShipX webhook: POST /webhooks/inpost/shipx/{secret}, plus GET on the same path answering 200
@@ -25,16 +25,18 @@ use Symfony\Component\HttpFoundation\IpUtils;
  *    TRUSTED_PROXIES list; an IPv4-mapped IPv6 address counts as its IPv4 address) must be
  *    inside INPOST_SHIPX_WEBHOOK_CIDR, else 403;
  * 3. the payload is only a trigger: its shipment id or tracking number selects one of our
- *    InPost shipments, which is then re-read from the ShipX API and applied through
- *    ShipmentService (idempotent per carrier event). Nothing from the payload is stored.
+ *    InPost shipments, which a queued RefreshShipXShipment job (unique per shipment) then
+ *    re-reads from the ShipX API and applies through ShipmentService (idempotent per carrier
+ *    event). Nothing from the payload is stored.
  *
- * An unknown shipment, or a ShipX error during the re-read, still answers 200: the scheduled
- * refresh picks the change up, and a non-2xx only makes InPost retry the same trigger.
+ * An unknown shipment, or any failure while handling the call, still answers 200 (and is
+ * logged): the scheduled refresh picks the change up, and a non-2xx only makes InPost retry
+ * the same trigger.
  * Rate-limited by the route (throttle:inpost-shipx-webhook).
  */
 final class ShipXWebhookController
 {
-    public function __invoke(Request $request, string $secret, ShipmentService $shipments): JsonResponse
+    public function __invoke(Request $request, string $secret): JsonResponse
     {
         $expected = config('inpost.shipx.webhook_secret');
         $expected = is_string($expected) ? trim($expected) : '';
@@ -51,14 +53,14 @@ final class ShipXWebhookController
             return new JsonResponse(['status' => 'ok']);
         }
 
-        $shipment = $this->shipmentFor($request);
+        try {
+            $shipment = $this->shipmentFor($request);
 
-        if ($shipment instanceof Shipment && !$shipment->status->isFinal()) {
-            try {
-                $shipments->refresh($shipment);
-            } catch (ShipmentOperationFailed $exception) {
-                Log::warning('inpost: ShipX webhook re-fetch failed', ['shipment_id' => $shipment->id, 'message' => mb_substr($exception->getMessage(), 0, 300)]);
+            if ($shipment instanceof Shipment && !$shipment->status->isFinal()) {
+                RefreshShipXShipment::dispatch($shipment->id);
             }
+        } catch (Throwable $exception) {
+            Log::warning('inpost: ShipX webhook call could not be handled', ['exception' => $exception::class, 'message' => mb_substr($exception->getMessage(), 0, 300)]);
         }
 
         return new JsonResponse(['status' => 'ok']);

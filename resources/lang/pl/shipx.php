@@ -32,6 +32,7 @@ return [
         'receiver_email' => 'Zamówienie nie ma adresu e-mail klienta, którego InPost wymaga dla paczki do paczkomatu.',
         'receiver_phone' => 'Zamówienie nie ma poprawnego polskiego numeru komórkowego (9 cyfr), którego InPost wymaga dla paczki do paczkomatu.',
         'insurance_currency' => 'InPost ubezpiecza paczki tylko w PLN; dla zamówień w innej walucie zostaw ubezpieczenie puste.',
+        'reference_mismatch' => 'InPost ma już przesyłkę :id z tym numerem referencyjnym, ale z innymi danymi: :fields. Nie utworzono drugiej paczki. Anuluj przesyłkę :id w Managerze InPost (albo popraw zamówienie), a potem użyj „Ponów”.',
         'cod_not_on_delivery' => 'Pobranie jest możliwe tylko dla nieopłaconych zamówień płatnych przy odbiorze.',
     ],
 

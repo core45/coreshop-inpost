@@ -12,12 +12,15 @@ use Core45\Shipping\Models\Shipment;
 use Core45\Shipping\Shipments\ShipmentService;
 use Core45\Shipping\ShippingHandlerRegistry;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Log;
 
 /**
- * Re-reads every unfinished InPost shipment younger than inpost.shipx.refresh.max_age_days
- * (ShipX keeps 45 days of tracking) from ShipX, in chunks, and applies what changed. The
- * safety net for lost webhooks and for pollers that ran out of attempts.
+ * Re-reads every unfinished InPost shipment with news (an event, or its creation) in the last
+ * inpost.shipx.refresh.max_age_days (ShipX keeps 45 days of tracking) from ShipX, in chunks,
+ * and applies what changed. The safety net for lost webhooks and for pollers that ran out of
+ * attempts. Unfinished shipments quiet for longer are skipped and counted.
  */
 final class RefreshShipmentsCommand extends Command
 {
@@ -43,14 +46,23 @@ final class RefreshShipmentsCommand extends Command
 
         $refreshed = 0;
         $failed = 0;
+        $days = max(1, (int) config('inpost.shipx.refresh.max_age_days', 45));
+        $cutoff = now()->subDays($days);
         $final = array_map(static fn (ShipmentStatus $status): string => $status->value, array_filter(ShipmentStatus::cases(), static fn (ShipmentStatus $status): bool => $status->isFinal()));
-
-        Shipment::query()
+        $unfinished = static fn (): Builder => Shipment::query()
             ->where('handler', InPostLockerHandler::KEY)
             ->where('is_return', false)
             ->whereNotNull('external_id')
-            ->whereNotIn('status', $final)
-            ->where('created_at', '>=', now()->subDays(max(1, (int) config('inpost.shipx.refresh.max_age_days', 45))))
+            ->whereNotIn('status', $final);
+        $recent = static function (Builder $query) use ($cutoff): void {
+            $query->where('created_at', '>=', $cutoff)
+                ->orWhereHas('events', static fn (Builder $events): Builder => $events->where('occurred_at', '>=', $cutoff));
+        };
+
+        $skipped = $unfinished()->whereNot($recent)->count();
+
+        $unfinished()
+            ->where($recent)
             ->chunkById(max(1, (int) config('inpost.shipx.refresh.chunk', 100)), function (Collection $chunk) use ($shipments, &$refreshed, &$failed): void {
                 foreach ($chunk as $shipment) {
                     try {
@@ -63,7 +75,11 @@ final class RefreshShipmentsCommand extends Command
                 }
             });
 
-        $this->info("Refreshed {$refreshed} InPost shipment(s), {$failed} failed.");
+        $this->info("Refreshed {$refreshed} InPost shipment(s), {$failed} failed, {$skipped} skipped (no news for {$days} days).");
+
+        if ($skipped > 0) {
+            Log::info("inpost: refresh skipped {$skipped} unfinished shipment(s) with no news for {$days} days");
+        }
 
         return self::SUCCESS;
     }

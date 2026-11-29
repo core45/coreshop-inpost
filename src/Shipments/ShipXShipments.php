@@ -17,6 +17,7 @@ use Core45\InPost\ShipX\ShipXStatusMap;
 use Core45\Shipping\Enums\ShipmentStatus;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
 use Core45\Shipping\Models\Shipment;
+use Core45\Shipping\Models\ShipmentEvent;
 use Core45\Shipping\Shipments\Data\ShipmentLabel;
 use Core45\Shipping\Shipments\Data\ShipmentRequest;
 use Core45\Shipping\Shipments\Data\ShipmentResult;
@@ -41,6 +42,9 @@ final readonly class ShipXShipments
     /** Pseudo carrier status recorded when every ShipX offer is unavailable (the async rejection). */
     public const string OFFERS_UNAVAILABLE = 'offers_unavailable';
 
+    /** Longest reference ShipX takes; the same cut value is sent, looked up and compared. */
+    public const int MAX_REFERENCE_LENGTH = 100;
+
     public function __construct(
         private ShipXClient $client,
         private InPostSettings $settings,
@@ -49,7 +53,9 @@ final readonly class ShipXShipments
 
     /**
      * POST /v1/organizations/{org}/shipments, idempotent per reference: a live ShipX shipment
-     * with this reference (an earlier call whose answer was lost) is returned instead of a new one.
+     * with this reference (an earlier call whose answer was lost) is returned instead of a new one,
+     * provided its target point, parcel size, cash on delivery and insurance are the ones this
+     * request would send; otherwise the admin gets an error naming it and nothing is created.
      * Cancelled ones, ones whose offers are all unavailable, and the rejected shipment a Failed
      * row is retried from are skipped.
      *
@@ -63,10 +69,13 @@ final readonly class ShipXShipments
         }
 
         $payload = $this->payload($request);
-        $existing = $this->existingShipment($request->reference, $this->deadShipmentIds($request));
+        $reference = self::shipXReference($request->reference);
+        $existing = $this->existingShipment($reference, $this->deadShipmentIds($request, $reference));
 
         if ($existing !== null) {
-            return $this->result($existing, $payload);
+            $this->assertSameParcel($existing, $payload);
+
+            return $this->result($existing, $payload, fromLookup: true);
         }
 
         try {
@@ -100,15 +109,15 @@ final readonly class ShipXShipments
         $method = SendingMethod::tryFrom((string) $request->sendingMethod) ?? $this->settings->sendingMethod();
         $template = ParcelTemplate::tryFrom((string) $request->parcelTemplate) ?? $this->settings->parcelTemplate();
 
-        if ($request->line->isBulk()) {
-            $weight = $this->parcels->weightGrams($order);
+        // Known only while the order travels as one parcel (one shipping line), whichever line
+        // that is; with several lines the products of each cannot be told apart.
+        $weight = $this->parcels->weightGrams($order);
 
-            if ($weight !== null && $weight > ParcelTemplate::MAX_WEIGHT_GRAMS) {
-                throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.too_heavy', [
-                    'weight' => number_format($weight / 1000, 2, ',', ' '),
-                    'max' => number_format(ParcelTemplate::MAX_WEIGHT_GRAMS / 1000, 0, ',', ' '),
-                ]));
-            }
+        if ($weight !== null && $weight > ParcelTemplate::MAX_WEIGHT_GRAMS) {
+            throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.too_heavy', [
+                'weight' => number_format($weight / 1000, 2, ',', ' '),
+                'max' => number_format(ParcelTemplate::MAX_WEIGHT_GRAMS / 1000, 0, ',', ' '),
+            ]));
         }
 
         $customAttributes = ['target_point' => $target, 'sending_method' => $method->value];
@@ -127,7 +136,7 @@ final readonly class ShipXShipments
             'parcels' => ['template' => $template->value],
             'custom_attributes' => $customAttributes,
             'service' => self::SERVICE,
-            'reference' => mb_substr($request->reference, 0, 100),
+            'reference' => self::shipXReference($request->reference),
         ];
 
         $sender = $this->sender();
@@ -159,7 +168,9 @@ final readonly class ShipXShipments
      * What ShipX says about the shipment now. Before a tracking number exists (or while it is
      * still being created) that is GET /v1/shipments/{id}, recorded as one event only when the
      * status changed, stamped with ShipX's updated_at, so a repeated call adds nothing. Later
-     * it is the tracking history (GET /v1/tracking/{number}) with InPost's own timestamps.
+     * it is the tracking history (GET /v1/tracking/{number}) with InPost's own timestamps. A
+     * tracking 404 falls back to the shipment endpoint only for a Confirmed parcel with no
+     * tracking history yet; for any other it means "nothing new".
      *
      * @throws ShipmentOperationFailed
      */
@@ -174,6 +185,10 @@ final readonly class ShipXShipments
             } catch (ShipXException $exception) {
                 if ($exception->httpStatus !== 404) {
                     throw ShipmentOperationFailed::carrier($exception->adminMessage());
+                }
+
+                if ($shipment->status !== ShipmentStatus::Confirmed || $this->hasTrackingHistory($shipment)) {
+                    return new TrackingResult([]);
                 }
             }
         }
@@ -260,6 +275,9 @@ final readonly class ShipXShipments
     }
 
     /**
+     * ShipX deletes a cancelled shipment, so a 404 (an earlier cancel whose answer was lost, or
+     * one made in the InPost Manager) counts as cancelled.
+     *
      * @return bool false when ShipX refuses (no longer cancellable)
      *
      * @throws ShipmentOperationFailed
@@ -269,6 +287,10 @@ final readonly class ShipXShipments
         try {
             $this->client->cancelShipment((string) $shipment->external_id);
         } catch (ShipXException $exception) {
+            if ($exception->httpStatus === 404) {
+                return true;
+            }
+
             if (in_array($exception->httpStatus, [400, 409, 422], true)) {
                 return false;
             }
@@ -361,38 +383,130 @@ final readonly class ShipXShipments
     }
 
     /**
-     * ShipX ids already recorded on rows with this reference: a retried Failed row (its
-     * rejected ShipX shipment) and earlier failed or cancelled rows of the same line. None of
-     * them may be picked up again by the reference lookup.
+     * ShipX ids already recorded on this order's rows that send the same (cut) reference: a
+     * retried Failed row (its rejected ShipX shipment) and earlier failed or cancelled rows of
+     * the same line. None of them may be picked up again by the reference lookup.
      *
      * @return list<string>
      */
-    private function deadShipmentIds(ShipmentRequest $request): array
+    private function deadShipmentIds(ShipmentRequest $request, string $reference): array
     {
         $ids = Shipment::query()
             ->where('order_id', $request->shipment->order_id)
-            ->where('reference', $request->reference)
+            ->whereNotNull('reference')
             ->whereNotNull('external_id')
-            ->pluck('external_id')
-            ->map(static fn (mixed $id): string => (string) $id)
+            ->get(['reference', 'external_id'])
+            ->filter(static fn (Shipment $row): bool => self::shipXReference((string) $row->reference) === $reference)
+            ->map(static fn (Shipment $row): string => (string) $row->external_id)
             ->all();
 
         return array_values(array_unique($ids));
     }
 
     /**
+     * Refuses a shipment found by reference that is not the parcel this request describes (an
+     * order edited after the lost call, another line with the same reference): adopting it
+     * would ship to the wrong locker or collect the wrong amount, and a new POST would make a
+     * second parcel. A field ShipX did not return counts as different.
+     *
+     * @param  array<string, mixed>  $found
+     * @param  array<string, mixed>  $payload
+     *
+     * @throws ShipmentOperationFailed
+     */
+    private function assertSameParcel(array $found, array $payload): void
+    {
+        $sent = is_array($payload['custom_attributes'] ?? null) ? $payload['custom_attributes'] : [];
+        $foundAttributes = is_array($found['custom_attributes'] ?? null) ? $found['custom_attributes'] : [];
+        $sentParcel = is_array($payload['parcels'] ?? null) ? $payload['parcels'] : [];
+        $differences = [];
+
+        if (($foundAttributes['target_point'] ?? null) !== ($sent['target_point'] ?? null)) {
+            $differences[] = 'target_point';
+        }
+
+        if (self::parcelTemplate($found) !== ($sentParcel['template'] ?? null)) {
+            $differences[] = 'parcel_template';
+        }
+
+        foreach (['cod', 'insurance'] as $field) {
+            if (self::minorAmount($found[$field] ?? null) !== self::minorAmount($payload[$field] ?? null)) {
+                $differences[] = $field;
+            }
+        }
+
+        if ($differences !== []) {
+            throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.reference_mismatch', [
+                'id' => is_scalar($found['id'] ?? null) ? (string) $found['id'] : '-',
+                'fields' => implode(', ', $differences),
+            ]));
+        }
+    }
+
+    /**
+     * Whether InPost's public tracking has already reported on this shipment.
+     */
+    private function hasTrackingHistory(Shipment $shipment): bool
+    {
+        return ShipmentEvent::query()
+            ->where('shipment_id', $shipment->getKey())
+            ->where('is_local', false)
+            ->where('payload->source', 'tracking')
+            ->exists();
+    }
+
+    /**
+     * The size of a ShipX shipment's only parcel: 'parcels' is a list in ShipX answers and an
+     * object in the create request, so both are read. Null for none, several or no template.
+     *
+     * @param  array<string, mixed>  $shipment
+     */
+    private static function parcelTemplate(array $shipment): ?string
+    {
+        $parcels = $shipment['parcels'] ?? null;
+
+        if (!is_array($parcels)) {
+            return null;
+        }
+
+        if (array_is_list($parcels)) {
+            $parcels = count($parcels) === 1 ? $parcels[0] : null;
+        }
+
+        return is_array($parcels) && is_string($parcels['template'] ?? null) ? $parcels['template'] : null;
+    }
+
+    /**
+     * A ShipX money object ({amount, currency}, amount a number or a string) in minor units;
+     * 0 for none.
+     */
+    private static function minorAmount(mixed $money): int
+    {
+        $amount = is_array($money) ? ($money['amount'] ?? null) : null;
+
+        return is_numeric($amount) ? (int) round((float) $amount * 100) : 0;
+    }
+
+    private static function shipXReference(string $reference): string
+    {
+        return mb_substr($reference, 0, self::MAX_REFERENCE_LENGTH);
+    }
+
+    /**
      * Only what the shop needs later goes into shipments.meta: the response echoes the
-     * receiver's personal data, which is not kept.
+     * receiver's personal data, which is not kept. A shipment found by reference ($fromLookup)
+     * is described by what ShipX has (its sending method may differ from today's default);
+     * a new one by what was sent.
      *
      * @param  array<string, mixed>  $body
      * @param  array<string, mixed>  $payload
      */
-    private function result(array $body, array $payload): ShipmentResult
+    private function result(array $body, array $payload, bool $fromLookup = false): ShipmentResult
     {
         $status = is_string($body['status'] ?? null) ? $body['status'] : 'created';
         $trackingNumber = is_scalar($body['tracking_number'] ?? null) && (string) $body['tracking_number'] !== '' ? (string) $body['tracking_number'] : null;
-        $attributes = is_array($payload['custom_attributes'] ?? null) ? $payload['custom_attributes'] : [];
-        $parcels = is_array($payload['parcels'] ?? null) ? $payload['parcels'] : [];
+        $source = $fromLookup ? $body : $payload;
+        $attributes = is_array($source['custom_attributes'] ?? null) ? $source['custom_attributes'] : [];
 
         return new ShipmentResult(
             externalId: (string) $body['id'],
@@ -403,11 +517,11 @@ final readonly class ShipXShipments
                 'id' => (string) $body['id'],
                 'status' => $status,
                 'service' => self::SERVICE,
-                'reference' => $payload['reference'] ?? null,
+                'reference' => $source['reference'] ?? null,
                 'sending_method' => $attributes['sending_method'] ?? null,
                 'target_point' => $attributes['target_point'] ?? null,
                 'dropoff_point' => $attributes['dropoff_point'] ?? null,
-                'parcel_template' => $parcels['template'] ?? null,
+                'parcel_template' => self::parcelTemplate($source),
             ], static fn (mixed $value): bool => $value !== null),
         );
     }

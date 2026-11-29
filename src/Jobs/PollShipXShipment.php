@@ -12,6 +12,8 @@ use Core45\Shipping\Shipments\ShipmentService;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * ShipX creates a shipment asynchronously (created, offers_prepared, confirmed): this job
@@ -57,14 +59,32 @@ final class PollShipXShipment implements ShouldBeUnique, ShouldQueue
         }
 
         try {
-            $shipment = $shipments->refresh($shipment);
+            $shipments->refresh($shipment);
         } catch (ShipmentOperationFailed) {
             // ShipX unreachable or refusing for now: try again later.
+        } catch (Throwable $exception) {
+            // Anything else (a database error while applying the answer): log and keep waiting,
+            // rather than spend the attempts on immediate retries.
+            Log::warning('inpost: ShipX poll failed, trying again later', ['shipment_id' => $this->shipmentId, 'exception' => $exception::class, 'message' => mb_substr($exception->getMessage(), 0, 300)]);
         }
 
-        if ($this->stillWaiting($shipment)) {
+        // Re-read: a webhook or the scheduled refresh may have moved it meanwhile.
+        $shipment = Shipment::query()->find($this->shipmentId);
+
+        if ($shipment instanceof Shipment && $this->stillWaiting($shipment)) {
             $this->release(self::delayFor($this->attempts()));
         }
+    }
+
+    /**
+     * Seconds between attempts that ended in an uncaught exception (e.g. the shipment could not
+     * be read): the same growing delays as the releases.
+     *
+     * @return list<int>
+     */
+    public function backoff(): array
+    {
+        return array_map(self::delayFor(...), range(1, 7));
     }
 
     /**
