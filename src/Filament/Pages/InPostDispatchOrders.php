@@ -8,9 +8,11 @@ use BackedEnum;
 use Core45\InPost\Handlers\InPostLockerHandler;
 use Core45\InPost\Shipments\DispatchOrders;
 use Core45\InPost\ShipX\ShipXClient;
+use Core45\Shipping\Contracts\Capabilities\OrdersPickups;
 use Core45\Shipping\Enums\ShipmentStatus;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
 use Core45\Shipping\Models\Shipment;
+use Core45\Shipping\Shipments\ShipmentService;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Notifications\Notification;
@@ -29,8 +31,8 @@ use Illuminate\Support\Facades\Gate;
  * Courier pickups (D7 sending method 'dispatch_order'): confirmed InPost shipments, with a
  * bulk "Order courier pickup" action and a per-row refresh of the dispatch order.
  *
- * shipping-core has no capability interface for pickups, so this lives in the package rather
- * than on the shared Shipments relation manager. Visible to staff who may view orders, while
+ * Orders go through the handler's OrdersPickups capability (shipping-core). The page lives in
+ * the package because it lists one carrier's shipments across orders. Visible to staff who may view orders, while
  * ShipX is configured; every action re-checks the update ability on each shipment's order.
  */
 final class InPostDispatchOrders extends Page implements HasTable
@@ -149,8 +151,8 @@ final class InPostDispatchOrders extends Page implements HasTable
                         }
 
                         try {
-                            /** @var list<Shipment> $shipments */
-                            $id = app(DispatchOrders::class)->order($shipments);
+                            /** @var non-empty-list<Shipment> $shipments */
+                            $id = app(ShipmentService::class)->handlerWith(InPostLockerHandler::KEY, OrdersPickups::class)->orderPickup($shipments);
                         } catch (ShipmentOperationFailed $exception) {
                             self::notifyFailure($exception->getMessage());
 

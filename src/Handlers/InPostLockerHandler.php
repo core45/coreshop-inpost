@@ -13,6 +13,7 @@ use Core45\InPost\Models\PaczkomatPoint;
 use Core45\InPost\Points\PointAddress;
 use Core45\InPost\Points\PointsSynchronizer;
 use Core45\InPost\Settings\InPostSettings;
+use Core45\InPost\Shipments\DispatchOrders;
 use Core45\InPost\Shipments\ParcelTemplateSelector;
 use Core45\InPost\Shipments\ShipXShipments;
 use Core45\InPost\ShipX\ShipXClient;
@@ -21,6 +22,7 @@ use Core45\InPost\ShipX\ShipXStatusMap;
 use Core45\InPost\Support\SyncSchedule;
 use Core45\Shipping\Contracts\Capabilities\CancelsShipments;
 use Core45\Shipping\Contracts\Capabilities\CreatesShipments;
+use Core45\Shipping\Contracts\Capabilities\OrdersPickups;
 use Core45\Shipping\Contracts\Capabilities\ProvidesBulkLabels;
 use Core45\Shipping\Contracts\Capabilities\TracksShipments;
 use Core45\Shipping\Contracts\ProvidesLegacyOrderData;
@@ -49,14 +51,15 @@ use Throwable;
  *
  * Registered by InPostServiceProvider unless config('inpost.register_handler') is false.
  *
- * Shipment capabilities go through ShipX (create, labels single and bulk, tracking, cancel);
+ * Shipment capabilities go through ShipX (create, labels single and bulk, tracking, cancel,
+ * courier pickups);
  * they need INPOST_SHIPX_TOKEN and INPOST_SHIPX_ORGANIZATION_ID. Collaborators are resolved
  * lazily from the container, so the handler stays constructible with no arguments.
  *
  * $hostBasePath is the host root the doctor's leftover checks scan (default base_path()); only
  * tests pass one.
  */
-final readonly class InPostLockerHandler implements CancelsShipments, CreatesShipments, ProvidesBulkLabels, ProvidesLegacyOrderData, ShippingHandler, TracksShipments
+final readonly class InPostLockerHandler implements CancelsShipments, CreatesShipments, OrdersPickups, ProvidesBulkLabels, ProvidesLegacyOrderData, ShippingHandler, TracksShipments
 {
     public const string KEY = 'inpost_locker';
 
@@ -273,6 +276,19 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
     public function cancel(Shipment $shipment): bool
     {
         return self::shipX()->cancel($shipment);
+    }
+
+    /**
+     * Courier pickup (ShipX dispatch order) for confirmed shipments sent with 'dispatch_order'.
+     */
+    public function canOrderPickup(Shipment $shipment): bool
+    {
+        return ShipXClient::isConfigured() && app(DispatchOrders::class)->isEligible($shipment);
+    }
+
+    public function orderPickup(array $shipments): string
+    {
+        return app(DispatchOrders::class)->order($shipments);
     }
 
     private static function settings(): InPostSettings

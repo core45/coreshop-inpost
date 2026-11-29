@@ -22,6 +22,7 @@ use Core45\Shipping\Shipments\Data\ShipmentRequest;
 use Core45\Shipping\Shipments\Data\ShipmentResult;
 use Core45\Shipping\Shipments\Data\TrackingEvent;
 use Core45\Shipping\Shipments\Data\TrackingResult;
+use Core45\Shipping\Shipments\ShipmentService;
 use Throwable;
 
 /**
@@ -289,9 +290,9 @@ final readonly class ShipXShipments
         $failure = $this->failureReason($body);
 
         if ($failure !== null) {
-            // shipping-core has no API for a carrier-side failure text; the error column is
-            // written here, the Failed transition comes from the event below.
-            Shipment::query()->whereKey($shipment->getKey())->update(['error' => mb_substr($failure, 0, 1000)]);
+            // The rejection arrives after the create call: shipping-core records it (Failed, with
+            // the reason); the event below only adds it to the history.
+            app(ShipmentService::class)->markFailed($shipment, $failure);
 
             return new TrackingResult([new TrackingEvent(self::OFFERS_UNAVAILABLE, $occurredAt, ShipmentStatus::Failed, ['source' => 'shipment'])], $trackingNumber);
         }

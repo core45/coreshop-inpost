@@ -24,8 +24,8 @@ use Illuminate\Support\Facades\DB;
  * Stored per shipment in meta['dispatch_order'] = {id, status, external_id, requested_at};
  * the other meta keys (options, carrier_response) are kept.
  *
- * shipping-core has no capability interface for pickups, so the admin action lives on the
- * package's own Filament page (InPostDispatchOrders).
+ * InPostLockerHandler exposes it as shipping-core's OrdersPickups capability; the admin
+ * action lives on the package's own Filament page (InPostDispatchOrders).
  */
 final readonly class DispatchOrders
 {
