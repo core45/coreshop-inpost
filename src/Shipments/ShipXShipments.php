@@ -383,22 +383,34 @@ final readonly class ShipXShipments
     }
 
     /**
-     * ShipX ids already recorded on this order's rows that send the same (cut) reference: a
-     * retried Failed row (its rejected ShipX shipment) and earlier failed or cancelled rows of
-     * the same line. None of them may be picked up again by the reference lookup.
+     * ShipX ids already recorded on this order's rows that send the same (cut) reference: the
+     * rejected ShipX shipments of a retried Failed row (meta previous_external_ids) and earlier
+     * failed or cancelled rows of the same line. None of them may be picked up again by the
+     * reference lookup.
      *
      * @return list<string>
      */
     private function deadShipmentIds(ShipmentRequest $request, string $reference): array
     {
-        $ids = Shipment::query()
+        $ids = [];
+        $rows = Shipment::query()
             ->where('order_id', $request->shipment->order_id)
             ->whereNotNull('reference')
-            ->whereNotNull('external_id')
-            ->get(['reference', 'external_id'])
-            ->filter(static fn (Shipment $row): bool => self::shipXReference((string) $row->reference) === $reference)
-            ->map(static fn (Shipment $row): string => (string) $row->external_id)
-            ->all();
+            ->get(['reference', 'external_id', 'meta']);
+
+        foreach ($rows as $row) {
+            if (self::shipXReference((string) $row->reference) !== $reference) {
+                continue;
+            }
+
+            $previous = $row->meta[ShipmentService::PREVIOUS_EXTERNAL_IDS] ?? [];
+
+            foreach ([$row->external_id, ...(is_array($previous) ? $previous : [])] as $id) {
+                if (is_scalar($id) && (string) $id !== '') {
+                    $ids[] = (string) $id;
+                }
+            }
+        }
 
         return array_values(array_unique($ids));
     }

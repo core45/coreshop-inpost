@@ -125,7 +125,7 @@ final class InPostDispatchOrders extends Page implements HasTable
                     ->color('warning')
                     ->requiresConfirmation()
                     ->modalDescription(__('inpost::shipx.dispatch.actions.clear_pending_description'))
-                    ->visible(fn (Shipment $record): bool => DispatchOrders::isPending($record))
+                    ->visible(fn (Shipment $record): bool => DispatchOrders::canClearPending($record))
                     ->authorize(fn (Shipment $record): bool => Gate::allows('update', $record))
                     ->action(function (Shipment $record): void {
                         app(DispatchOrders::class)->clearPending($record);

@@ -90,7 +90,10 @@ final class InPostSettings
 
     public function dropoffPoint(): ?string
     {
-        return $this->stored(self::DROPOFF_POINT) ?? self::nonEmpty(config('inpost.shipments.dropoff_point'));
+        $point = $this->stored(self::DROPOFF_POINT) ?? self::nonEmpty(config('inpost.shipments.dropoff_point'));
+
+        // Point codes are capitals (KRA01M); the settings page stores them so.
+        return $point === null ? null : strtoupper($point);
     }
 
     public function parcelTemplate(): ParcelTemplate

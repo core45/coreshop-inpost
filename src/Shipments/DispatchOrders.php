@@ -69,9 +69,34 @@ final readonly class DispatchOrders
     }
 
     /**
+     * Whether a pending claim may be cleared: its ShipX call has certainly ended (older than
+     * inFlightSeconds()), so clearing it cannot race the answer of a call still running.
+     */
+    public static function canClearPending(Shipment $shipment): bool
+    {
+        if (!self::isPending($shipment)) {
+            return false;
+        }
+
+        $requestedAt = $shipment->meta['dispatch_order']['requested_at'] ?? null;
+        $requestedAt = is_string($requestedAt) ? CarbonImmutable::make($requestedAt) : null;
+
+        return $requestedAt === null || $requestedAt->lt(CarbonImmutable::now()->subSeconds(self::inFlightSeconds()));
+    }
+
+    /**
+     * The longest a dispatch-order call can run (request and connection timeouts), plus a
+     * minute's margin.
+     */
+    public static function inFlightSeconds(): int
+    {
+        return max(1, (int) config('inpost.shipx.timeout', 20)) + max(1, (int) config('inpost.shipx.connect_timeout', 5)) + 60;
+    }
+
+    /**
      * Drops a pending claim whose answer was lost, after the admin checked in the InPost
-     * Manager that no pickup was ordered. A claim that got its dispatch order id meanwhile is
-     * kept.
+     * Manager that no pickup was ordered. A claim that got its dispatch order id meanwhile, or
+     * whose call may still be running (canClearPending()), is kept.
      */
     public function clearPending(Shipment $shipment): void
     {
@@ -82,7 +107,7 @@ final readonly class DispatchOrders
                 return;
             }
 
-            if (self::isPending($locked)) {
+            if (self::canClearPending($locked)) {
                 $meta = $locked->meta ?? [];
                 unset($meta['dispatch_order']);
                 $locked->forceFill(['meta' => $meta])->save();
