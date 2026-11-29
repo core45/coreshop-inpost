@@ -6,7 +6,7 @@ provider, ShipX and Returns. Every InPost API call is faked with `Http::fake`.
 
 The same tests run in two places.
 
-## Standalone (this package's CI)
+## Standalone (in a clean clone of this package)
 
     composer install
     vendor/bin/pest
