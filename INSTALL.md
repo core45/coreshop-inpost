@@ -345,6 +345,14 @@ grep -cE '^INPOST_SHIPX_(TOKEN|ORGANIZATION_ID)=.+' .env
 
 Expect: `2` when both are set, `0` or `1` otherwise. If `.env` does not exist (values come from the host's secret store), ask the owner to confirm instead.
 
+Old key from the `patryk-sawicki/inpost-laravel` SDK: check for it by name only, without printing the value:
+
+```bash
+grep -c '^INPOST_API_KEY=' .env
+```
+
+Expect: `0`. If it prints `1`, tell the owner: this package does not read `INPOST_API_KEY`; the line can go once `INPOST_SHIPX_TOKEN` is set. If the old token was ever committed to git (`git log --all -S INPOST_API_KEY --oneline` lists commits), tell the owner it is leaked and must be replaced by a newly generated token in the InPost Manager. Never copy the old value into `INPOST_SHIPX_TOKEN` yourself, and never print it.
+
 2. If a value is missing, ask the owner for it. When the owner gives it, add or replace the line in `.env` (on production, only if the owner told you to touch the production `.env`). Then clear the config cache if the shop caches config:
 
 ```bash
@@ -481,6 +489,8 @@ Report to the owner: the row you bound or created (id and name) and whether it i
 | Doctor `inpost.sync_stale` | The scheduled sync did not run or keeps refusing | Run `php artisan inpost:sync-points` and read it, then check `schedule:run` is called every minute. |
 | A customer sees no locker method | The row is inactive, has no price or zone rate, or has no `handler` | `inpost:install --dry-run` shows the row; activation and prices are the owner's. |
 | A customer sees no points in the picker | No operating points stored | `inpost.points_empty`: run the sync. |
+| `inpost.points_empty` right after `migrate` on a shop whose own migration bound the row | `inpost:install` never ran, so the first sync never ran | Run `php artisan inpost:sync-points` once. |
+| The `.env` still has `INPOST_API_KEY` | Key of the old `patryk-sawicki/inpost-laravel` SDK; this package does not read it | See ShipX credentials. The owner moves to `INPOST_SHIPX_TOKEN` (a new token if the old one was ever committed) and deletes the line. |
 | A shipment shows "outcome unknown" or stays without a carrier id | The ShipX call timed out or answered 5xx, or the reference listing was malformed or incomplete (up to 10 pages of 100); the row is claimed and no parcel is created | After 10 minutes the admin Retry works. The retry looks the shipment up by its reference first, so it does not create a second parcel. If InPost says the existing parcel has other data (point, size, COD, insurance), the retry is refused with a message naming it: cancel that parcel in the InPost Manager, then Retry. |
 | A shipment turned Failed with InPost's message | InPost rejected it (4xx), or every offer was unavailable | Read the `error` on the shipment, fix the cause (receiver phone must be a 9-digit Polish number, over 25 kg is refused, address), then Retry. |
 | A courier pickup (`dispatch_order`) shows no result, or its shipments stay claimed | The call to InPost got no answer | The claim is kept on purpose. The owner checks the InPost Manager, then uses "I checked the InPost Manager" on the InPost courier pickups page (offered after the call has certainly ended). Never release a claim from code. The pickup number arrives later (Refresh pickup). |

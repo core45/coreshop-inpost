@@ -13,6 +13,23 @@ sync from the public InPost points API, the `inpost-locker-picker` Livewire pick
 Like the payments packages this is **not** a generic Laravel package: it assumes the Coreshop
 kernel (`App\Models\Shipping`, `App\Models\Currency`, the `shippings` tables).
 
+## Owner checklist
+
+The steps a shop owner does by hand, in order. The agent steps are in `INSTALL.md`.
+
+1. **Migrate.** Run `php artisan migrate --pretend` first and read it: `migrate` runs every pending migration of the shop, not only these. Then run `php artisan migrate`.
+2. **Load the lockers.** `inpost:install` runs the first points sync. If the shop bound its locker row with its own migration instead, `inpost:install` never ran and the list is empty: run `php artisan inpost:sync-points` once (about 35 000 points, roughly one minute). After that the scheduler syncs every night (`INPOST_SYNC_CRON`, default 03:00). The scheduler needs `php artisan schedule:run` every minute in cron.
+3. **ShipX credentials** (only for parcels, labels, tracking and courier pickups; lockers at checkout work without them). In the InPost Manager, Moje konto > API:
+   - generate a ShipX API token and put it in `.env` as `INPOST_SHIPX_TOKEN`;
+   - copy the organization id into `INPOST_SHIPX_ORGANIZATION_ID`;
+   - `INPOST_SHIPX_SANDBOX=true` only for a sandbox token, `false` for a production token.
+4. **Old key.** A shop that used the old `patryk-sawicki/inpost-laravel` SDK may still have `INPOST_API_KEY` in `.env`. This package does not read it. Delete the line. If that token was ever committed to git (for example in an `.env` backup), it is leaked: generate a new token in the InPost Manager and use the new one in `INPOST_SHIPX_TOKEN`.
+5. **Webhook.** Set `INPOST_SHIPX_WEBHOOK_SECRET` to a random string of 16 to 200 letters, digits, `-` or `_` (for example `openssl rand -hex 32`). `php artisan shipping:doctor` then prints the webhook URL; paste it into the InPost Manager (Moje konto > API > Webhook).
+6. **Production server.** A real queue worker (not `QUEUE_CONNECTION=sync`); `TRUSTED_PROXIES` listing your proxies explicitly, never `*`; `php artisan config:clear` after every `.env` change if config is cached.
+7. **InPost Returns** (optional, per shop). Ask the InPost Integration Team for Returns API credentials and set `INPOST_RETURNS_CLIENT_ID`, `INPOST_RETURNS_CLIENT_SECRET` and `INPOST_RETURNS_ORGANIZATION_ID`. Leave all three empty to keep Returns off.
+8. **Privacy policy.** Name InPost (and, with Returns, InPost Global) as recipients of the customer's name, phone and e-mail.
+9. **Check.** `php artisan shipping:doctor` must end with `0 errors` and exit 0. Warnings name what is still optional or missing, and the `INSTALL.md` section that fixes it.
+
 ## Installation (manual)
 
 ```bash
