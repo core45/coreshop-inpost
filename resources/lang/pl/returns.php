@@ -17,6 +17,8 @@ return [
         'instructions_pending' => 'InPost nie przesłał jeszcze kodu zwrotu ani numeru przesyłki, więc klient nie dostał e-maila. Zaplanowane inpost:refresh-shipments zapyta InPost ponownie i wyśle e-mail, gdy któryś się pojawi.',
     ],
 
+    'panel_name' => 'Zwrotów InPost',
+
     'reconcile_hint' => 'W panelu Zwrotów InPost poszukaj zwrotu z referencją (clientId) :client_id i numerem zamówienia :order.',
 
     'mail' => [

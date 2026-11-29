@@ -17,6 +17,8 @@ return [
         'instructions_pending' => 'InPost has not sent the return code or tracking number yet, so the customer has not been mailed. The scheduled inpost:refresh-shipments asks InPost again and mails the customer once one arrives.',
     ],
 
+    'panel_name' => 'InPost Returns',
+
     'reconcile_hint' => 'In the InPost Returns panel, look for a return with reference (clientId) :client_id and order number :order.',
 
     'mail' => [

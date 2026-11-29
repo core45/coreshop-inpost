@@ -359,6 +359,11 @@ final readonly class InPostLockerHandler implements AdoptsExistingShipments, Can
         return InPostReturns::reconciliationHint($return);
     }
 
+    public function returnsPanelName(): string
+    {
+        return __('inpost::returns.panel_name');
+    }
+
     public function adoptExistingReturn(Shipment $return, string $externalId): ReturnResult
     {
         return self::returns()->adoptExisting($return, $externalId);
