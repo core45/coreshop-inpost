@@ -14,6 +14,9 @@ return [
         'api' => 'InPost refused the return (HTTP :status, :code): :message Details: :details',
         'lookup_not_found' => 'InPost Returns has no return with the id :id. Copy the id of the return from the InPost Returns panel.',
         'lookup_mismatch' => 'InPost return :id belongs to another shipment: this return needs reference :client_id and order number :order.',
+    ],
+
+    'notes' => [
         'instructions_pending' => 'InPost has not sent the return code or tracking number yet, so the customer has not been mailed. The scheduled inpost:refresh-shipments asks InPost again and mails the customer once one arrives.',
     ],
 

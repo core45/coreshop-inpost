@@ -14,6 +14,9 @@ return [
         'api' => 'InPost odrzucił zwrot (HTTP :status, :code): :message Szczegóły: :details',
         'lookup_not_found' => 'W Zwrotach InPost nie ma zwrotu o identyfikatorze :id. Skopiuj identyfikator zwrotu z panelu Zwrotów InPost.',
         'lookup_mismatch' => 'Zwrot InPost :id należy do innej przesyłki: ten zwrot wymaga referencji :client_id i numeru zamówienia :order.',
+    ],
+
+    'notes' => [
         'instructions_pending' => 'InPost nie przesłał jeszcze kodu zwrotu ani numeru przesyłki, więc klient nie dostał e-maila. Zaplanowane inpost:refresh-shipments zapyta InPost ponownie i wyśle e-mail, gdy któryś się pojawi.',
     ],
 

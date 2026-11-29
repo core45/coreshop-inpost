@@ -25,13 +25,13 @@ use Throwable;
  * the next try (inpost:refresh-shipments calls send() again).
  *
  * While the return has neither a drop-off code nor a tracking number, the mail waits and the
- * row's error says so; inpost:refresh-shipments looks the return up and mails once one exists.
+ * row's note says so; inpost:refresh-shipments looks the return up and mails once one exists.
  */
 final class MailReturnInstructions
 {
     public const string NOTIFIED_AT = 'return_notified_at';
 
-    /** meta flag: the row's error is the "instructions pending" note, cleared once mailed. */
+    /** meta flag: the row's note is the "instructions pending" note, cleared once mailed. */
     public const string PENDING = 'return_instructions_pending';
 
     public function handle(ShipmentCreated $event): void
@@ -92,7 +92,7 @@ final class MailReturnInstructions
                 unset($meta[self::PENDING]);
                 $meta[self::NOTIFIED_AT] = now()->toIso8601String();
 
-                $locked->forceFill(['meta' => $meta, 'error' => $wasPending ? null : $locked->error])->save();
+                $locked->forceFill(['meta' => $meta, 'note' => $wasPending ? null : $locked->note])->save();
                 $return->setRawAttributes($locked->getAttributes(), true);
 
                 return true;
@@ -105,7 +105,7 @@ final class MailReturnInstructions
     }
 
     /**
-     * Notes on the row (its error column, unless another error is shown) that the customer has
+     * Notes on the row (its note column, unless another note is shown) that the customer has
      * not been mailed yet.
      */
     private function holdMail(Shipment $return): void
@@ -113,13 +113,13 @@ final class MailReturnInstructions
         DB::transaction(static function () use ($return): void {
             $locked = Shipment::query()->lockForUpdate()->find($return->getKey());
 
-            if (!$locked instanceof Shipment || $locked->error !== null || isset($locked->meta[self::NOTIFIED_AT])) {
+            if (!$locked instanceof Shipment || $locked->note !== null || isset($locked->meta[self::NOTIFIED_AT])) {
                 return;
             }
 
             $locked->forceFill([
                 'meta' => [...($locked->meta ?? []), self::PENDING => true],
-                'error' => __('inpost::returns.errors.instructions_pending'),
+                'note' => __('inpost::returns.notes.instructions_pending'),
             ])->save();
             $return->setRawAttributes($locked->getAttributes(), true);
         });
