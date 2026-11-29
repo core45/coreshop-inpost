@@ -78,23 +78,37 @@ On only while `INPOST_RETURNS_CLIENT_ID`, `INPOST_RETURNS_CLIENT_SECRET` and
 the Create return action stays hidden and `shipping:doctor` reports `inpost.returns_not_configured`
 as passed. `INPOST_RETURNS_SANDBOX=true` uses `https://stage-api.inpost-group.com`.
 `INPOST_RETURNS_DROP_OFF_CODE` (default true) picks a drop-off code for a parcel locker or a printable
-label; `INPOST_RETURNS_EXPIRATION_DAYS` (default 14, at least 7) sets the expiry.
+label; `INPOST_RETURNS_EXPIRATION_DAYS` (default 14, from 7 to 60) sets the expiry. `INPOST_RETURNS_CLIENT_PREFIX`
+(optional) is the per-shop prefix of the return reference; empty uses the slug of `APP_NAME`.
 
 - **Client** (`Returns\ReturnsClient`): OAuth2 `client_credentials` (Basic auth, scopes
   `api:returns:read api:returns:write`); the token is cached encrypted until 60 s before `expires_in`; a
   401 drops it and repeats the call once. Every call has its own `X-Request-ID`; nothing is logged.
 - **Create return** is offered for a delivered or ready-for-pickup outbound InPost shipment without an
-  open return. The customer is the sender (order email, phone in E.164: Polish 9-digit numbers get
-  `+48`), `references.orderNumber` is the order number and `references.clientId` the return row id.
+  open return. The customer is the sender (order email, phone in E.164: a "(0)" trunk prefix after the country code is dropped, and a 9-digit number gets `+48`
+  only for an order from Poland), `references.orderNumber` is the order number and `references.clientId`
+  is `<prefix>-<row id>` (prefix: `INPOST_RETURNS_CLIENT_PREFIX`, else the slug of `APP_NAME`), so several shops
+  on one InPost account never share a reference.
   A refusal (4xx), missing customer data or a failed token request marks the return Failed (Create return
   is offered again); a timeout or 5xx keeps it open with the outcome unknown, and Retry on the return row
-  opens after 10 minutes. The API has no lookup, so that Retry may leave a second, unused return at InPost.
+  opens after 10 minutes. The Returns API reads a return by its id but cannot find one by reference, so
+  Retry of a return of unknown outcome first asks the admin to tick "I checked the InPost Returns panel and there
+  is no return for this order" (the dialog names the `clientId` and order number to look for). A return found in
+  the panel is linked with the row action **Enter existing return id** (read with a GET, never POSTed again; it
+  shares Retry's 10 minute window, so one in flight closes the other). A return that InPost accepted but whose
+  201 had no drop-off code or tracking number is looked up once by id; `inpost:refresh-shipments` completes it later.
+- **Expiry**: a registered return still Created after its expiry no longer blocks a new return, and the daily
+  `shipping:expire-returns` (04:40) sets it to Cancelled locally (a local event and a note; nothing is sent to InPost).
 - **Customer mail** (`ReturnCreatedNotification`, queued, en/pl): the drop-off code, or a temporary signed
   link to `GET /inpost/returns/{shipment}/label` (valid until the return expires, at most 60 days;
-  `no-store`; unsigned or expired → 403), plus the tracking number and expiry. InPost's own
+  `no-store`; always `application/pdf`; unsigned or expired → 403; a validly signed link that cannot be served,
+  e.g. the return is cancelled or failed, has no tracking number yet or Returns is off → 410), plus the tracking
+  number and expiry. While the return has neither a code nor a tracking number the mail is held (a note on the row)
+  and sent once `inpost:refresh-shipments` finds one; the "mailed" flag is set only after the mail is queued. InPost's own
   `labelUrl` is never stored or mailed.
 - **Tracking**: returns are tracked by tracking number through the public ShipX tracking endpoint (no
-  token needed), on Refresh and in `inpost:refresh-shipments`. They never change the order status, and
+  token needed), on Refresh and in `inpost:refresh-shipments`, which also completes returns that lack a code or
+  tracking number and mails the customer. They never change the order status, and
   cannot be cancelled or picked up.
 - **Privacy**: the customer's name, email and phone go to InPost (`api.inpost-group.com`).
 
@@ -183,7 +197,7 @@ shipping-core's idempotent `applyTracking()`. Unknown shipments, and any failure
 answer 200 (logged). The refresh job retries with backoff when ShipX is unreachable, times out or answers 5xx (`ShipmentOperationFailed::$transient`); a 4xx or the last attempt is logged and dropped. The IP check uses `$request->ip()` (an IPv4-mapped IPv6 address counts as IPv4), so
 behind a proxy or CDN `TRUSTED_PROXIES` must list the proxy addresses explicitly; a trust-any-peer value
 (`*`, `**`, `REMOTE_ADDR`, `0.0.0.0/0`, `::/0`) lets a client choose its IP via `X-Forwarded-For`
-(`shipping:doctor`: an error while the webhook is on). The host keeps `/webhooks` 404s out of its 404 log. Paste
+(`shipping:doctor`: an error while the webhook is on). The host keeps `/webhooks` and `/inpost` 404s out of its 404 log, stores every other logged 404 URL (and its referer) without the query string, and Telescope ignores `inpost/returns/*` and `webhooks/*` requests, because signed label links and webhook URLs carry secrets. Paste
 `https://<shop>/webhooks/inpost/shipx/<INPOST_SHIPX_WEBHOOK_SECRET>` into the InPost Manager.
 
 **Privacy.** The receiver's name, email and phone are sent to InPost; the shop's privacy policy must name

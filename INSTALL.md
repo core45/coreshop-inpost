@@ -51,7 +51,7 @@ Where each InPost check is explained (the doctor's own `install_section` may be 
 | `inpost.shipx_webhook_secret_missing`, `inpost.shipx_webhook_secret_invalid`, `inpost.shipx_webhook_url`, `inpost.shipx_trusted_proxies_wildcard` | warning, error, passed (hint), error or warning | Webhook |
 | `inpost.shipx_queue_sync` | warning | Queue |
 | `inpost.shipx_sender_incomplete`, `inpost.shipx_pickup_incomplete` | warning | InPost settings page |
-| `inpost.returns_not_configured`, `inpost.returns_credentials_incomplete`, `inpost.returns_organization_id_invalid`, `inpost.returns_token_refused`, `inpost.returns_unreachable`, `inpost.returns_expiration_days` | warning or error | Returns |
+| `inpost.returns_not_configured`, `inpost.returns_credentials_incomplete`, `inpost.returns_organization_id_invalid`, `inpost.returns_token_refused`, `inpost.returns_unreachable`, `inpost.returns_expiration_days`, `inpost.returns_sandbox_mismatch` | warning or error | Returns |
 
 Doctor output on a shop where no migration of either package has run yet (real output from this shop's local database; `--json` shows the same checks as objects):
 
@@ -294,6 +294,14 @@ Expect (real output; the "Next Due" text follows your locale):
   15   */2 * * *  php artisan inpost:refresh-shipments  Next Due: 1 hour from now
 ```
 
+With shipping-core installed the list also holds the daily return expiry (real output; the "Next Due" text follows your locale):
+
+```
+  40   4   * * *  php artisan shipping:expire-returns ... Next Due: za 1 godzinę
+```
+
+`php artisan schedule:list | grep -i return` shows it.
+
 The first line is gone when `INPOST_SYNC_ENABLED=false`; the second when `INPOST_SHIPX_REFRESH_ENABLED=false` or ShipX has no credentials. Neither line is needed to pass doctor, but both are needed in production.
 
 2. The schedule only runs if the server calls `php artisan schedule:run` every minute (cron entry `* * * * * cd /path/to/shop && php artisan schedule:run >> /dev/null 2>&1`, or `php artisan schedule:work` under a process manager). You cannot see that from inside the shop. Ask the owner or the host admin to confirm it. Doctor id `inpost.sync_stale` warns when the last successful sync is older than twice the schedule interval.
@@ -432,9 +440,10 @@ Ask the owner (or the InPost Integration Team contact or Account Manager the own
 | `INPOST_RETURNS_ORGANIZATION_ID` | The organization **UUID** of the Returns account, e.g. `a1b2c3d4-e5f6-7890-abcd-ef1234567890`. Not the numeric ShipX id |
 | `INPOST_RETURNS_SANDBOX` | `true` uses `https://stage-api.inpost-group.com`, `false` (default) uses `https://api.inpost-group.com` |
 | `INPOST_RETURNS_DROP_OFF_CODE` | `true` (default): the customer gets a drop-off code for a locker. `false`: a link to a printable label |
-| `INPOST_RETURNS_EXPIRATION_DAYS` | Days a return stays valid. Default 14, at least 7 |
+| `INPOST_RETURNS_EXPIRATION_DAYS` | Days a return stays valid. Default 14, from 7 to 60 (the mailed label link lives at most 60 days) |
+| `INPOST_RETURNS_CLIENT_PREFIX` | Optional per-shop prefix of the return reference (`<prefix>-<row id>`). Empty: the slug of `APP_NAME`. Set it when several shops share one InPost account |
 
-Set the first three together, or none of them. Doctor ids: `inpost.returns_credentials_incomplete` (error: some but not all set), `inpost.returns_organization_id_invalid` (error: not a UUID), `inpost.returns_token_refused` (error: InPost answered 4xx to the token request; the credentials or the sandbox flag are wrong), `inpost.returns_unreachable` (warning: network problem or a 5xx), `inpost.returns_expiration_days` (warning). Doctor makes two network calls, both only when the matching credentials are set: `inpost.shipx_organization` (ShipX) and the Returns token request (`inpost.returns_token_refused` / `inpost.returns_unreachable`).
+Set the first three together, or none of them. Doctor ids: `inpost.returns_credentials_incomplete` (error: some but not all set), `inpost.returns_organization_id_invalid` (error: not a UUID), `inpost.returns_token_refused` (error: InPost answered 4xx to the token request; the credentials or the sandbox flag are wrong), `inpost.returns_unreachable` (warning: network problem or a 5xx), `inpost.returns_expiration_days` (warning: not a number from 7 to 60), `inpost.returns_sandbox_mismatch` (warning: `INPOST_RETURNS_SANDBOX` differs from `INPOST_SHIPX_SANDBOX` while ShipX is configured; set both the same). Doctor makes two network calls, both only when the matching credentials are set: `inpost.shipx_organization` (ShipX) and the Returns token request (`inpost.returns_token_refused` / `inpost.returns_unreachable`).
 
 Accept: doctor shows no failed `inpost.returns_*` error. With no Returns agreement, `inpost.returns_not_configured` is the only `returns` line and it is a warning.
 
@@ -478,7 +487,9 @@ Report to the owner: the row you bound or created (id and name) and whether it i
 | Status changes arrive late or never | Webhook off, wrong URL, source IP not in the range, queue worker not running | Check Webhook and Queue. `inpost:refresh-shipments` still updates unfinished shipments every 2 hours (shipments from the last 45 days). |
 | The webhook answers 404 | Secret wrong, unset, or not 16 to 200 letters, digits, `-`, `_` | Check `INPOST_SHIPX_WEBHOOK_SECRET` and the URL in the InPost Manager. |
 | The webhook answers 403 | Source IP not in `INPOST_SHIPX_WEBHOOK_CIDR`, or `TRUSTED_PROXIES` hides the real IP | List the proxy addresses explicitly in `TRUSTED_PROXIES`. Never use a wildcard. |
-| Create return is missing | Returns not configured, or the shipment is not delivered or ready for pickup, or a return is open | See Returns. A refused return (4xx) is Failed and Create return is offered again. A timeout or 5xx keeps the return open with an unknown outcome; Retry opens after 10 minutes and may leave a second, unused return at InPost. |
+| Create return is missing | Returns not configured, or the shipment is not delivered or ready for pickup, or a return is open | See Returns. A refused return (4xx) is Failed and Create return is offered again. A timeout or 5xx keeps the return open with an unknown outcome; Retry opens after 10 minutes and asks you to tick "I checked the InPost Returns panel and there is no return for this order". If the panel has the return (look for the `clientId` and order number the dialog names), use **Enter existing return id** instead: it reads the return, nothing is registered twice. A return past its expiry and still unused no longer blocks a new one, and `shipping:expire-returns` cancels it locally. |
 | `inpost.returns_token_refused` | Wrong client id, secret or sandbox flag | Ask the owner to re-check the credentials together. |
 | A customer's return link answers 403 | The signed link expired or was altered | Create a new return mail from the admin. Never share an unsigned link. |
+| A customer's return link answers 410 | The link is valid but the return cannot be served: cancelled, failed, no tracking number yet, or Returns is off | Check the return row; create a new return if it expired. |
+| The return mail has not gone out and the row has a note | InPost's answer had neither a drop-off code nor a tracking number | `inpost:refresh-shipments` looks the return up by id and mails once one exists. |
 | Rolling back the install | | `php artisan inpost:uninstall --dry-run` then `php artisan inpost:uninstall`: it deactivates the rows bound to `inpost_locker` and clears their handler. It keeps the points table, shipments and orders. Then `composer remove core45/coreshop-inpost` if the owner agrees. Never drop `paczkomat_points`, `shipments` or `shipment_events` without a backup. |
