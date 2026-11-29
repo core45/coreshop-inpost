@@ -131,6 +131,16 @@ final readonly class ShipXShipments
         $attributes = is_array($body['custom_attributes'] ?? null) ? $body['custom_attributes'] : [];
         $cod = self::minorAmount($body['cod'] ?? null);
         $insurance = self::minorAmount($body['insurance'] ?? null);
+        $currencies = array_values(array_unique(array_filter([
+            $cod > 0 ? self::moneyCurrency($body['cod'] ?? null) : null,
+            $insurance > 0 ? self::moneyCurrency($body['insurance'] ?? null) : null,
+        ])));
+
+        // shipping-core compares the one currency the amounts are in with the row's; two
+        // different ones cannot be the row's either.
+        if (count($currencies) > 1) {
+            throw ShipmentOperationFailed::cashOnDeliveryCurrencyMismatch(strtoupper((string) $shipment->currency));
+        }
 
         return new ShipmentResult(
             externalId: $found->externalId,
@@ -142,6 +152,7 @@ final readonly class ShipXShipments
             parcelTemplate: self::parcelTemplate($body),
             codAmount: $cod > 0 ? $cod : null,
             insuranceAmount: $insurance > 0 ? $insurance : null,
+            currency: $currencies[0] ?? null,
         );
     }
 
@@ -610,6 +621,16 @@ final readonly class ShipXShipments
         $amount = is_array($money) ? ($money['amount'] ?? null) : null;
 
         return is_numeric($amount) ? (int) round((float) $amount * 100) : 0;
+    }
+
+    /**
+     * The upper-case currency of a ShipX money object ({amount, currency}); null when it has none.
+     */
+    private static function moneyCurrency(mixed $money): ?string
+    {
+        $currency = is_array($money) ? ($money['currency'] ?? null) : null;
+
+        return is_string($currency) && trim($currency) !== '' ? strtoupper(trim($currency)) : null;
     }
 
     private static function shipXReference(string $reference): string
