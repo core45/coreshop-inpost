@@ -19,6 +19,7 @@ declare(strict_types=1);
 |     cod: array{enabled: bool, max_amount: mixed},
 |     shipx: array{token: string|null, organization_id: string|null, sandbox: bool, webhook_secret: string|null, webhook_cidr: string, label_format: string, label_type: string, timeout: int, connect_timeout: int, tracking_url: string, poll: array{max_attempts: int}, refresh: array{enabled: bool, cron: string, max_age_days: int, chunk: int}},
 |     shipments: array{sending_method: string, dropoff_point: string|null, parcel_template: string, insurance_amount: int|null, sender: array<string, string|null>, pickup: array<string, string|null>},
+|     returns: array{client_id: string|null, client_secret: string|null, organization_id: string|null, sandbox: bool, drop_off_code: bool, expiration_days: int, timeout: int, connect_timeout: int},
 |     filament: array{panel_id: string, navigation_group: string|null},
 | }
 */
@@ -195,6 +196,47 @@ return [
             'city' => null,
             'postcode' => null,
         ],
+
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | InPost Returns (optional per client, D9)
+    |--------------------------------------------------------------------------
+    |
+    | The Returns API v1 (https://developers.inpost-group.com/returns), OAuth2
+    | client_credentials. Switched on only while client id, client secret and
+    | organization id are all set: otherwise Create return stays hidden and
+    | shipping:doctor reports "not configured (optional)". Credentials come from the
+    | InPost Integration Team or Account Manager; secrets live in .env only.
+    */
+    'returns' => [
+
+        'client_id' => env('INPOST_RETURNS_CLIENT_ID'),
+
+        'client_secret' => env('INPOST_RETURNS_CLIENT_SECRET'),
+
+        /* The organization UUID of the Returns account (not the numeric ShipX id). */
+        'organization_id' => env('INPOST_RETURNS_ORGANIZATION_ID'),
+
+        /*
+        | true: https://stage-api.inpost-group.com
+        | false: https://api.inpost-group.com
+        */
+        'sandbox' => (bool) env('INPOST_RETURNS_SANDBOX', false),
+
+        /*
+        | true: the customer gets a short drop-off code to type at a parcel locker.
+        | false: the customer gets a link to a printable label.
+        */
+        'drop_off_code' => (bool) env('INPOST_RETURNS_DROP_OFF_CODE', true),
+
+        /* Days the return stays valid; InPost needs at least 7 (smaller values become 7). */
+        'expiration_days' => (int) env('INPOST_RETURNS_EXPIRATION_DAYS', 14),
+
+        /* Seconds per request and for the connection. */
+        'timeout' => (int) env('INPOST_RETURNS_TIMEOUT', 20),
+        'connect_timeout' => (int) env('INPOST_RETURNS_CONNECT_TIMEOUT', 5),
 
     ],
 

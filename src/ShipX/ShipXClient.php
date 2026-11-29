@@ -118,7 +118,8 @@ final class ShipXClient
     }
 
     /**
-     * Public tracking history (kept by InPost for 45 days).
+     * Public tracking history (kept by InPost for 45 days). Needs no token, so InPost returns
+     * are tracked even in a shop without ShipX credentials; the token is sent when set.
      *
      * @return array<string, mixed>
      *
@@ -126,7 +127,7 @@ final class ShipXClient
      */
     public function tracking(string $trackingNumber): array
     {
-        return $this->json($this->send('get', '/v1/tracking/'.rawurlencode($trackingNumber)));
+        return $this->json($this->send('get', '/v1/tracking/'.rawurlencode($trackingNumber), requiresToken: false));
     }
 
     /**
@@ -175,12 +176,17 @@ final class ShipXClient
      * @param  array<string, mixed>  $data  Query for GET and DELETE, JSON body otherwise.
      * @param  string  $accept  Accept header: JSON, or anything for label files.
      * @param  int|null  $timeoutSeconds  null: inpost.shipx.timeout
+     * @param  bool  $requiresToken  false only for the public tracking endpoint
      *
      * @throws ShipXException
      */
-    private function send(string $method, string $path, array $data = [], string $accept = 'application/json', ?int $timeoutSeconds = null): Response
+    private function send(string $method, string $path, array $data = [], string $accept = 'application/json', ?int $timeoutSeconds = null, bool $requiresToken = true): Response
     {
-        $token = self::token() ?? throw ShipXException::notConfigured();
+        $token = self::token();
+
+        if ($token === null && $requiresToken) {
+            throw ShipXException::notConfigured();
+        }
 
         try {
             $response = $this->request($token, $accept, $timeoutSeconds)->send(strtoupper($method), $path, in_array($method, ['get', 'delete'], true)
@@ -197,10 +203,10 @@ final class ShipXClient
         return $response;
     }
 
-    private function request(string $token, string $accept, ?int $timeoutSeconds): PendingRequest
+    private function request(?string $token, string $accept, ?int $timeoutSeconds): PendingRequest
     {
         return Http::baseUrl(self::baseUrl())
-            ->withToken($token)
+            ->when($token !== null, static fn (PendingRequest $request): PendingRequest => $request->withToken((string) $token))
             ->accept($accept)
             ->withHeaders(['X-Request-ID' => (string) Str::uuid()])
             ->timeout(max(1, $timeoutSeconds ?? (int) config('inpost.shipx.timeout', 20)))

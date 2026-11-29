@@ -203,6 +203,31 @@ final readonly class ShipXShipments
     }
 
     /**
+     * An InPost return (registered through the Returns API, so unknown to the ShipX shipment
+     * endpoints) is tracked by its tracking number only. A 404 means InPost has no scan yet.
+     *
+     * @throws ShipmentOperationFailed
+     */
+    public function trackReturn(Shipment $return): TrackingResult
+    {
+        $trackingNumber = $return->tracking_number;
+
+        if ($trackingNumber === null || $trackingNumber === '') {
+            return new TrackingResult([]);
+        }
+
+        try {
+            return $this->trackingHistory($this->client->tracking($trackingNumber));
+        } catch (ShipXException $exception) {
+            if ($exception->httpStatus === 404) {
+                return new TrackingResult([]);
+            }
+
+            throw ShipmentOperationFailed::carrier($exception->adminMessage());
+        }
+    }
+
+    /**
      * Why ShipX could not take the parcel (every offer unavailable), or null.
      *
      * @param  array<string, mixed>  $body

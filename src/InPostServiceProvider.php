@@ -11,10 +11,12 @@ use Core45\InPost\Console\SyncPointsCommand;
 use Core45\InPost\Console\UninstallCommand;
 use Core45\InPost\Filament\InPostPlugin;
 use Core45\InPost\Handlers\InPostLockerHandler;
+use Core45\InPost\Listeners\MailReturnInstructions;
 use Core45\InPost\Listeners\PollNewShipXShipment;
 use Core45\InPost\Livewire\InPostLockerPicker;
 use Core45\InPost\Models\PaczkomatPoint;
 use Core45\InPost\Policies\PaczkomatPointPolicy;
+use Core45\InPost\Returns\ReturnsClient;
 use Core45\InPost\ShipX\ShipXClient;
 use Core45\InPost\Support\SyncSchedule;
 use Core45\Shipping\Events\ShipmentCreated;
@@ -52,11 +54,16 @@ final class InPostServiceProvider extends ServiceProvider
         $this->loadTranslationsFrom(__DIR__.'/../resources/lang', 'inpost');
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'inpost');
         $this->loadRoutesFrom(__DIR__.'/../routes/shipx.php');
+        $this->loadRoutesFrom(__DIR__.'/../routes/returns.php');
 
         // ShipX sends one call per status change; 120 a minute per source IP is far above that.
         RateLimiter::for('inpost-shipx-webhook', static fn (Request $request): Limit => Limit::perMinute(120)->by((string) $request->ip()));
 
+        // A customer opens the signed return-label link a few times at most.
+        RateLimiter::for('inpost-returns-label', static fn (Request $request): Limit => Limit::perMinute(20)->by((string) $request->ip()));
+
         Event::listen(ShipmentCreated::class, [PollNewShipXShipment::class, 'handle']);
+        Event::listen(ShipmentCreated::class, [MailReturnInstructions::class, 'handle']);
 
         $this->publishes([
             __DIR__.'/../config/inpost.php' => config_path('inpost.php'),
@@ -130,9 +137,9 @@ final class InPostServiceProvider extends ServiceProvider
     }
 
     /**
-     * Tracking refresh of unfinished ShipX shipments, every two hours by default
-     * (INPOST_SHIPX_REFRESH_CRON); skipped while ShipX is not configured or
-     * INPOST_SHIPX_REFRESH_ENABLED is false.
+     * Tracking refresh of unfinished ShipX shipments and InPost returns, every two hours by
+     * default (INPOST_SHIPX_REFRESH_CRON); skipped while neither ShipX nor Returns is
+     * configured or INPOST_SHIPX_REFRESH_ENABLED is false.
      */
     public function scheduleShipmentRefresh(Schedule $schedule): void
     {
@@ -141,7 +148,7 @@ final class InPostServiceProvider extends ServiceProvider
 
         $schedule->command(RefreshShipmentsCommand::NAME)
             ->cron($cron)
-            ->when(static fn (): bool => (bool) config('inpost.shipx.refresh.enabled', true) && ShipXClient::isConfigured())
+            ->when(static fn (): bool => (bool) config('inpost.shipx.refresh.enabled', true) && (ShipXClient::isConfigured() || ReturnsClient::isConfigured()))
             ->withoutOverlapping(60)
             ->onOneServer();
     }

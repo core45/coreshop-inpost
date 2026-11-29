@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Core45\InPost\Console;
 
 use Core45\InPost\Handlers\InPostLockerHandler;
+use Core45\InPost\Returns\ReturnsClient;
 use Core45\InPost\ShipX\ShipXClient;
 use Core45\Shipping\Enums\ShipmentStatus;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
@@ -17,7 +18,8 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Re-reads every unfinished InPost shipment with news (an event, or its creation) in the last
+ * Re-reads every unfinished InPost shipment (and, while InPost Returns is configured, every
+ * unfinished return with a tracking number, tracked by that number) with news (an event, or its creation) in the last
  * inpost.shipx.refresh.max_age_days (ShipX keeps 45 days of tracking) from ShipX, in chunks,
  * and applies what changed. The safety net for lost webhooks and for pollers that ran out of
  * attempts. Unfinished shipments quiet for longer are skipped and counted.
@@ -32,7 +34,10 @@ final class RefreshShipmentsCommand extends Command
 
     public function handle(ShipmentService $shipments, ShippingHandlerRegistry $registry): int
     {
-        if (!ShipXClient::isConfigured()) {
+        $outbound = ShipXClient::isConfigured();
+        $returns = ReturnsClient::isConfigured();
+
+        if (!$outbound && !$returns) {
             $this->warn('ShipX is not configured (INPOST_SHIPX_TOKEN, INPOST_SHIPX_ORGANIZATION_ID); nothing to refresh.');
 
             return self::SUCCESS;
@@ -51,9 +56,16 @@ final class RefreshShipmentsCommand extends Command
         $final = array_map(static fn (ShipmentStatus $status): string => $status->value, array_filter(ShipmentStatus::cases(), static fn (ShipmentStatus $status): bool => $status->isFinal()));
         $unfinished = static fn (): Builder => Shipment::query()
             ->where('handler', InPostLockerHandler::KEY)
-            ->where('is_return', false)
-            ->whereNotNull('external_id')
-            ->whereNotIn('status', $final);
+            ->whereNotIn('status', $final)
+            ->where(static function (Builder $query) use ($outbound, $returns): void {
+                if ($outbound) {
+                    $query->orWhere(static fn (Builder $shipments): Builder => $shipments->where('is_return', false)->whereNotNull('external_id'));
+                }
+
+                if ($returns) {
+                    $query->orWhere(static fn (Builder $returnRows): Builder => $returnRows->where('is_return', true)->whereNotNull('tracking_number'));
+                }
+            });
         $recent = static function (Builder $query) use ($cutoff): void {
             $query->where('created_at', '>=', $cutoff)
                 ->orWhereHas('events', static fn (Builder $events): Builder => $events->where('occurred_at', '>=', $cutoff));

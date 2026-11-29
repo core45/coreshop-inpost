@@ -12,6 +12,9 @@ use Core45\InPost\Livewire\InPostLockerPicker;
 use Core45\InPost\Models\PaczkomatPoint;
 use Core45\InPost\Points\PointAddress;
 use Core45\InPost\Points\PointsSynchronizer;
+use Core45\InPost\Returns\InPostReturns;
+use Core45\InPost\Returns\ReturnsClient;
+use Core45\InPost\Returns\ReturnsException;
 use Core45\InPost\Settings\InPostSettings;
 use Core45\InPost\Shipments\DispatchOrders;
 use Core45\InPost\Shipments\ParcelTemplateSelector;
@@ -22,6 +25,7 @@ use Core45\InPost\ShipX\ShipXStatusMap;
 use Core45\InPost\Support\QueueConnection;
 use Core45\InPost\Support\SyncSchedule;
 use Core45\Shipping\Contracts\Capabilities\CancelsShipments;
+use Core45\Shipping\Contracts\Capabilities\CreatesReturns;
 use Core45\Shipping\Contracts\Capabilities\CreatesShipments;
 use Core45\Shipping\Contracts\Capabilities\OrdersPickups;
 use Core45\Shipping\Contracts\Capabilities\ProvidesBulkLabels;
@@ -33,6 +37,7 @@ use Core45\Shipping\Doctor\DoctorCheck;
 use Core45\Shipping\Doctor\DoctorSeverity;
 use Core45\Shipping\Enums\ShipmentStatus;
 use Core45\Shipping\Models\Shipment;
+use Core45\Shipping\Shipments\Data\ReturnResult;
 use Core45\Shipping\Shipments\Data\ShipmentCreationOptions;
 use Core45\Shipping\Shipments\Data\ShipmentLabel;
 use Core45\Shipping\Shipments\Data\ShipmentRequest;
@@ -54,13 +59,15 @@ use Throwable;
  *
  * Shipment capabilities go through ShipX (create, labels single and bulk, tracking, cancel,
  * courier pickups);
- * they need INPOST_SHIPX_TOKEN and INPOST_SHIPX_ORGANIZATION_ID. Collaborators are resolved
+ * they need INPOST_SHIPX_TOKEN and INPOST_SHIPX_ORGANIZATION_ID. Returns go through the InPost
+ * Returns API and are offered only while INPOST_RETURNS_CLIENT_ID, _CLIENT_SECRET and
+ * _ORGANIZATION_ID are set (D9); return rows are tracked by tracking number. Collaborators are resolved
  * lazily from the container, so the handler stays constructible with no arguments.
  *
  * $hostBasePath is the host root the doctor's leftover checks scan (default base_path()); only
  * tests pass one.
  */
-final readonly class InPostLockerHandler implements CancelsShipments, CreatesShipments, OrdersPickups, ProvidesBulkLabels, ProvidesLegacyOrderData, ShippingHandler, TracksShipments
+final readonly class InPostLockerHandler implements CancelsShipments, CreatesReturns, CreatesShipments, OrdersPickups, ProvidesBulkLabels, ProvidesLegacyOrderData, ShippingHandler, TracksShipments
 {
     public const string KEY = 'inpost_locker';
 
@@ -239,19 +246,23 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
     }
 
     /**
-     * ShipX has labels from 'confirmed' on.
+     * ShipX has labels from 'confirmed' on; a return has one when it was registered without a
+     * drop-off code (InPost Returns).
      */
     public function hasLabel(Shipment $shipment): bool
     {
+        if ($shipment->is_return) {
+            return self::returns()->hasLabel($shipment);
+        }
+
         return $shipment->external_id !== null
-            && !$shipment->is_return
             && $shipment->status->isDispatched()
             && ShipXClient::isConfigured();
     }
 
     public function shipmentLabel(Shipment $shipment): ShipmentLabel
     {
-        return self::shipX()->label($shipment);
+        return $shipment->is_return ? self::returns()->label($shipment) : self::shipX()->label($shipment);
     }
 
     public function shipmentLabels(array $shipments): ShipmentLabel
@@ -261,7 +272,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
 
     public function track(Shipment $shipment): TrackingResult
     {
-        return self::shipX()->track($shipment);
+        return $shipment->is_return ? self::shipX()->trackReturn($shipment) : self::shipX()->track($shipment);
     }
 
     public function trackingUrl(Shipment $shipment): ?string
@@ -280,7 +291,9 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
      */
     public function canCancel(Shipment $shipment): bool
     {
-        return $shipment->external_id !== null
+        // A return lives in the Returns API, which has no cancel.
+        return !$shipment->is_return
+            && $shipment->external_id !== null
             && $shipment->status === ShipmentStatus::Created
             && in_array($shipment->carrier_status ?? 'created', ShipXStatusMap::CANCELLABLE, true)
             && ShipXClient::isConfigured();
@@ -304,6 +317,25 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
         return app(DispatchOrders::class)->order($shipments);
     }
 
+    /**
+     * D9: only while InPost Returns is configured, for a delivered (or waiting-at-the-locker)
+     * outbound InPost shipment without an open return.
+     */
+    public function canCreateReturn(Shipment $shipment): bool
+    {
+        return self::returns()->canCreate($shipment);
+    }
+
+    public function createReturn(Shipment $original): ReturnResult
+    {
+        return self::returns()->create($original);
+    }
+
+    private static function returns(): InPostReturns
+    {
+        return app(InPostReturns::class);
+    }
+
     private static function settings(): InPostSettings
     {
         return app(InPostSettings::class);
@@ -323,7 +355,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
         $leftovers = $this->hostLeftoverChecks();
 
         try {
-            return [...$this->collectChecks(), ...$this->shipXChecks(), ...$leftovers];
+            return [...$this->collectChecks(), ...$this->shipXChecks(), ...$this->returnsChecks(), ...$leftovers];
         } catch (Throwable $exception) {
             return [new DoctorCheck(
                 id: 'inpost.diagnose_failed',
@@ -646,6 +678,99 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
             $this->trustedProxiesCheck(),
             $this->queueCheck(),
         ]));
+    }
+
+    /**
+     * InPost Returns checks (D9). Not configured is reported as passed: Returns is optional per
+     * client, so a shop without a Returns agreement is not misconfigured. The API is called
+     * only when every credential is set.
+     *
+     * @return list<DoctorCheck>
+     */
+    private function returnsChecks(): array
+    {
+        $missing = ReturnsClient::missingCredentials();
+
+        if (count($missing) === 3) {
+            return [new DoctorCheck(
+                id: 'inpost.returns_not_configured',
+                passed: true,
+                severity: DoctorSeverity::Warning,
+                message: 'InPost Returns is not configured (optional): the Create return action stays hidden until INPOST_RETURNS_CLIENT_ID, INPOST_RETURNS_CLIENT_SECRET and INPOST_RETURNS_ORGANIZATION_ID are set.',
+                file: '.env',
+                anchor: 'INPOST_RETURNS_CLIENT_ID',
+                fix: 'Only for a shop with an InPost Returns agreement: ask the InPost Integration Team or Account Manager for client credentials with the scopes api:returns:read and api:returns:write.',
+            )];
+        }
+
+        if ($missing !== []) {
+            return [new DoctorCheck(
+                id: 'inpost.returns_credentials_incomplete',
+                passed: false,
+                severity: DoctorSeverity::Error,
+                message: 'InPost Returns needs a client id, a client secret and an organization id; missing: '.implode(', ', $missing).'. Returns stay off until all three are set.',
+                file: '.env',
+                anchor: $missing[0],
+                fix: 'Set all three values from the InPost Integration Team, or remove all three.',
+            )];
+        }
+
+        if (!ReturnsClient::organizationIdIsValid()) {
+            return [new DoctorCheck(
+                id: 'inpost.returns_organization_id_invalid',
+                passed: false,
+                severity: DoctorSeverity::Error,
+                message: 'INPOST_RETURNS_ORGANIZATION_ID must be the organization UUID of the Returns account (e.g. a1b2c3d4-e5f6-7890-abcd-ef1234567890), not the numeric ShipX organization id.',
+                file: '.env',
+                anchor: 'INPOST_RETURNS_ORGANIZATION_ID',
+                fix: 'Paste the organization UUID InPost gave with the Returns credentials.',
+            )];
+        }
+
+        return array_values(array_filter([
+            $this->returnsTokenCheck(),
+            $this->returnsExpirationCheck(),
+        ]));
+    }
+
+    private function returnsTokenCheck(): ?DoctorCheck
+    {
+        try {
+            app(ReturnsClient::class)->accessToken(fresh: true, timeoutSeconds: self::DOCTOR_TIMEOUT_SECONDS);
+        } catch (ReturnsException $exception) {
+            $refused = $exception->isRejection();
+
+            return new DoctorCheck(
+                id: $refused ? 'inpost.returns_token_refused' : 'inpost.returns_unreachable',
+                passed: false,
+                severity: $refused ? DoctorSeverity::Error : DoctorSeverity::Warning,
+                message: 'Getting an InPost Returns token from '.ReturnsClient::baseUrl().ReturnsClient::TOKEN_PATH.' failed: '.$exception->getMessage(),
+                file: '.env',
+                anchor: 'INPOST_RETURNS_CLIENT_ID',
+                fix: $refused
+                    ? 'Check INPOST_RETURNS_CLIENT_ID, INPOST_RETURNS_CLIENT_SECRET and INPOST_RETURNS_SANDBOX (stage credentials only work with INPOST_RETURNS_SANDBOX=true), and that the client has the scopes api:returns:read and api:returns:write.'
+                    : 'InPost did not answer; run php artisan shipping:doctor again later.',
+            );
+        }
+
+        return null;
+    }
+
+    private function returnsExpirationCheck(): ?DoctorCheck
+    {
+        if (InPostReturns::expirationDaysIsValid()) {
+            return null;
+        }
+
+        return new DoctorCheck(
+            id: 'inpost.returns_expiration_days',
+            passed: false,
+            severity: DoctorSeverity::Warning,
+            message: 'INPOST_RETURNS_EXPIRATION_DAYS must be a number of at least '.InPostReturns::MIN_EXPIRATION_DAYS.' (InPost\'s minimum); returns use '.InPostReturns::expirationDays().' days.',
+            file: '.env',
+            anchor: 'INPOST_RETURNS_EXPIRATION_DAYS',
+            fix: 'Set INPOST_RETURNS_EXPIRATION_DAYS to 7 or more, or remove it (default 14).',
+        );
     }
 
     private function queueCheck(): ?DoctorCheck
