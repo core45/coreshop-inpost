@@ -25,6 +25,10 @@ final class ShipXClient
 
     public const string SANDBOX_URL = 'https://sandbox-api-shipx-pl.easypack24.net';
 
+    private const int LISTING_PER_PAGE = 100;
+
+    private const int LISTING_MAX_PAGES = 10;
+
     public static function isConfigured(): bool
     {
         return self::token() !== null && self::organizationId() !== null;
@@ -61,7 +65,14 @@ final class ShipXClient
     }
 
     /**
-     * Shipments of the organization with this reference.
+     * Shipments of the organization with this reference, all pages (at most LISTING_MAX_PAGES).
+     *
+     * The listing is the only proof that a create whose answer was lost did not happen, so it
+     * is validated strictly: 'items' must be a list and every entry an array with a scalar
+     * non-empty 'id', a string 'status' and a string 'reference'. A malformed body, or a listing
+     * that announces more entries ('count') than were returned within the page limit, throws
+     * ShipXException::invalidBody (httpStatus 0, not a rejection), so the caller treats the
+     * outcome as unknown and never POSTs a second parcel.
      *
      * @return list<array<string, mixed>>
      *
@@ -69,10 +80,47 @@ final class ShipXClient
      */
     public function shipmentsByReference(string $reference): array
     {
-        $body = $this->json($this->send('get', $this->organizationPath('shipments'), ['reference' => $reference]));
-        $items = $body['items'] ?? [];
+        $all = [];
 
-        return is_array($items) ? array_values(array_filter($items, is_array(...))) : [];
+        for ($page = 1; $page <= self::LISTING_MAX_PAGES; $page++) {
+            $body = $this->json($this->send('get', $this->organizationPath('shipments'), [
+                'reference' => $reference,
+                'page' => $page,
+                'per_page' => self::LISTING_PER_PAGE,
+            ]));
+            $items = $body['items'] ?? null;
+
+            if (!is_array($items) || !array_is_list($items)) {
+                throw ShipXException::invalidBody('the shipment listing has no list of items');
+            }
+
+            foreach ($items as $item) {
+                if (!is_array($item)
+                    || !is_scalar($item['id'] ?? null) || (string) $item['id'] === ''
+                    || !is_string($item['status'] ?? null)
+                    || !is_string($item['reference'] ?? null)) {
+                    throw ShipXException::invalidBody('a shipment in the listing has no id, status or reference');
+                }
+
+                /** @var array<string, mixed> $item */
+                $all[] = $item;
+            }
+
+            $count = $body['count'] ?? null;
+            $hasMore = is_numeric($count)
+                ? count($all) < (int) $count
+                : count($items) >= self::LISTING_PER_PAGE;
+
+            if (!$hasMore) {
+                return $all;
+            }
+
+            if ($items === []) {
+                break;
+            }
+        }
+
+        throw ShipXException::invalidBody('the shipment listing is incomplete');
     }
 
     /**
