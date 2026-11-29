@@ -55,6 +55,9 @@ final class InPostLockerHandler implements CancelsShipments, CreatesShipments, P
 
     public const string CASH_ON_DELIVERY_CURRENCY = 'PLN';
 
+    /** What the webhook route accepts as its secret path segment (routes/shipx.php). */
+    public const string WEBHOOK_SECRET_PATTERN = '/^[A-Za-z0-9_-]{16,200}\z/';
+
     /** 5 000 PLN in grosze; used when config('inpost.cod.max_amount') is unusable. */
     public const int DEFAULT_COD_MAX_AMOUNT = 500000;
 
@@ -547,12 +550,24 @@ final class InPostLockerHandler implements CancelsShipments, CreatesShipments, P
             );
         }
 
+        if (preg_match(self::WEBHOOK_SECRET_PATTERN, trim($secret)) !== 1) {
+            return new DoctorCheck(
+                id: 'inpost.shipx_webhook_secret_invalid',
+                passed: false,
+                severity: DoctorSeverity::Error,
+                message: 'INPOST_SHIPX_WEBHOOK_SECRET must be 16 to 200 letters, digits, "-" or "_": the webhook route never matches any other value, so every ShipX call would be a 404 (and land in the 404 log with the secret in its URL).',
+                file: '.env',
+                anchor: 'INPOST_SHIPX_WEBHOOK_SECRET',
+                fix: "Use a hex value: php -r 'echo bin2hex(random_bytes(24));'",
+            );
+        }
+
         return new DoctorCheck(
             id: 'inpost.shipx_webhook_url',
             passed: true,
             severity: DoctorSeverity::Warning,
             message: 'Paste this webhook URL into the InPost Manager (Moje konto > API > Webhook), with the value of INPOST_SHIPX_WEBHOOK_SECRET in place of the placeholder: '
-                .url('/inpost/shipx/webhook').'/{INPOST_SHIPX_WEBHOOK_SECRET}',
+                .url('/webhooks/inpost/shipx').'/{INPOST_SHIPX_WEBHOOK_SECRET}',
             anchor: 'INPOST_SHIPX_WEBHOOK_SECRET',
         );
     }

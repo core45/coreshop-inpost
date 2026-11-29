@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\IpUtils;
 
 /**
- * ShipX webhook: POST /inpost/shipx/webhook/{secret}, plus GET on the same path answering 200
+ * ShipX webhook: POST /webhooks/inpost/shipx/{secret}, plus GET on the same path answering 200
  * (the InPost Manager checks the URL before saving it).
  *
  * ShipX signs nothing, so the request proves nothing by itself:

@@ -130,14 +130,14 @@ and stored-at-point statuses → ReadyForPickup, `delivered` → Delivered, `ret
 `rejected_by_receiver`, `oversized`, `claimed`, `missing`, `other`, ...) and unknown ones are kept raw
 in `carrier_status` and leave the status unchanged.
 
-**Webhook.** `GET|POST /inpost/shipx/webhook/{secret}`, outside the `web` group (no session, no CSRF),
+**Webhook.** `GET|POST /webhooks/inpost/shipx/{secret}`, outside the `web` group (no session, no CSRF),
 rate-limited (120/min per IP). Wrong or unset secret → 404 (`hash_equals`); client IP outside
 `webhook_cidr` → 403; GET → 200 for the InPost Manager's URL check. The payload is only a trigger: the
 shipment is looked up by its ShipX id (or tracking number) and re-read from the API, and the change goes
 through shipping-core's idempotent `applyTracking()`. Unknown shipments answer 200. The IP check uses
 `$request->ip()`, so behind a proxy or CDN `TRUSTED_PROXIES` must list the proxy addresses explicitly;
 with `'*'` anyone can choose their IP via `X-Forwarded-For` (`shipping:doctor` warns). Paste
-`https://<shop>/inpost/shipx/webhook/<INPOST_SHIPX_WEBHOOK_SECRET>` into the InPost Manager.
+`https://<shop>/webhooks/inpost/shipx/<INPOST_SHIPX_WEBHOOK_SECRET>` into the InPost Manager.
 
 **Privacy.** The receiver's name, email and phone are sent to InPost; the shop's privacy policy must name
 InPost as a recipient. The ShipX answer is trimmed before it is stored (no receiver data in

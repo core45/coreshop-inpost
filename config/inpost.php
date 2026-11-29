@@ -116,7 +116,7 @@ return [
         'sandbox' => (bool) env('INPOST_SHIPX_SANDBOX', false),
 
         /*
-        | Secret path token of the webhook URL (/inpost/shipx/webhook/{secret}). Empty
+        | Secret path token of the webhook URL (/webhooks/inpost/shipx/{secret}). Empty
         | disables the webhook (404). Use a long random value: php -r 'echo bin2hex(random_bytes(24));'
         */
         'webhook_secret' => env('INPOST_SHIPX_WEBHOOK_SECRET'),
