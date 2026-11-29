@@ -23,6 +23,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Livewire\Livewire;
@@ -82,15 +83,24 @@ final class InPostServiceProvider extends ServiceProvider
     }
 
     /**
-     * Registers InPostLockerHandler only when config('inpost.register_handler') is true.
+     * Registers InPostLockerHandler as 'inpost_locker' unless config('inpost.register_handler')
+     * is false.
      *
-     * Off by default because a host may still register its own interim handler under the
-     * same 'inpost_locker' key, and the registry throws on a duplicate key. The host turns
-     * it on (INPOST_REGISTER_HANDLER=true) once its own handler is gone.
+     * The flag lets a shop delay the swap while its own code still registers an 'inpost_locker'
+     * handler. Package providers boot before App\Providers, so a host that registers one from
+     * AppServiceProvider::boot() must set INPOST_REGISTER_HANDLER=false: the registry throws on
+     * the host's duplicate. A key taken before this runs (another package, a host register())
+     * is kept, with a logged warning instead of an exception.
      */
     public function registerHandler(ShippingHandlerRegistry $registry): void
     {
-        if (!config('inpost.register_handler', false)) {
+        if (!config('inpost.register_handler', true)) {
+            return;
+        }
+
+        if ($registry->has(InPostLockerHandler::KEY)) {
+            Log::warning("coreshop-inpost: another handler is already registered as '".InPostLockerHandler::KEY."', so InPostLockerHandler was not registered. Remove the other registration, or set INPOST_REGISTER_HANDLER=false.");
+
             return;
         }
 

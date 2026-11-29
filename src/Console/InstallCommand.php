@@ -251,7 +251,7 @@ final class InstallCommand extends Command
     private function printNextSteps(): void
     {
         if (!config('inpost.register_handler')) {
-            $this->warn("inpost.register_handler is off, so this package's handler is not registered. Turn it on (INPOST_REGISTER_HANDLER=true) once no other code registers '".InPostLockerHandler::KEY."'.");
+            $this->warn("inpost.register_handler is off (INPOST_REGISTER_HANDLER=false), so this package's handler is not registered. Turn it back on once no other code registers '".InPostLockerHandler::KEY."'.");
         }
 
         $this->line('Next: run php artisan shipping:doctor and fix what it reports.');

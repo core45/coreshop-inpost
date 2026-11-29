@@ -35,7 +35,7 @@ is shallow: a published file that sets `sync`, `points` or `cod` must restate ev
 
 | Key | Env | Default | Purpose |
 |---|---|---|---|
-| `register_handler` | `INPOST_REGISTER_HANDLER` | `false` | Register `InPostLockerHandler` as `inpost_locker`. Keep off while the host registers its own handler under that key (the registry throws on a duplicate). |
+| `register_handler` | `INPOST_REGISTER_HANDLER` | `true` | Register `InPostLockerHandler` as `inpost_locker`. Set `false` only to delay the swap while host code still registers its own `inpost_locker` handler (a host registering from `AppServiceProvider::boot()` runs after this package, and the registry throws on its duplicate). A key already taken when the package boots is kept, with a logged warning. |
 | `sync.enabled` | `INPOST_SYNC_ENABLED` | `true` | Schedule `inpost:sync-points`. |
 | `sync.cron` | `INPOST_SYNC_CRON` | `0 3 * * *` | When it runs. An invalid expression falls back to the default and `shipping:doctor` warns. |
 | `points.api_url` | `INPOST_POINTS_API_URL` | `https://api-pl-points.easypack24.net/v1/points` | Public points API, no token. |
@@ -77,8 +77,8 @@ See `tests/README.md`: the tests run in the host suite under `tests/Feature/Ship
 
 ## Shipments (ShipX)
 
-With `INPOST_SHIPX_TOKEN` and `INPOST_SHIPX_ORGANIZATION_ID` set (and `INPOST_REGISTER_HANDLER=true`,
-so the package handler is the `inpost_locker` handler), `InPostLockerHandler` implements
+With `INPOST_SHIPX_TOKEN` and `INPOST_SHIPX_ORGANIZATION_ID` set (and `INPOST_REGISTER_HANDLER` not
+`false`, so the package handler is the `inpost_locker` handler), `InPostLockerHandler` implements
 shipping-core's `CreatesShipments`, `ProvidesBulkLabels` (and `ProvidesLabels`), `TracksShipments`
 and `CancelsShipments` through the ShipX API. Without credentials every shipment feature stays off
 and `shipping:doctor` only warns.

@@ -28,11 +28,12 @@ return [
     /*
     | Register Core45\InPost\Handlers\InPostLockerHandler under the 'inpost_locker' key.
     |
-    | Off by default while a host still registers its own interim handler under the same
-    | key: the shipping-core registry throws on a duplicate key, so both cannot be on.
-    | Turn it on only after the host's own 'inpost_locker' handler is removed.
+    | On by default. Set it false only to delay the swap while the host's own code still
+    | registers an 'inpost_locker' handler: the shipping-core registry throws on a duplicate
+    | key, and a host registering from AppServiceProvider::boot() runs after this package.
+    | A key already taken when this package boots is kept, with a logged warning.
     */
-    'register_handler' => (bool) env('INPOST_REGISTER_HANDLER', false),
+    'register_handler' => (bool) env('INPOST_REGISTER_HANDLER', true),
 
     'sync' => [
 

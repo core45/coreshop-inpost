@@ -23,6 +23,7 @@ use Core45\Shipping\Contracts\Capabilities\CancelsShipments;
 use Core45\Shipping\Contracts\Capabilities\CreatesShipments;
 use Core45\Shipping\Contracts\Capabilities\ProvidesBulkLabels;
 use Core45\Shipping\Contracts\Capabilities\TracksShipments;
+use Core45\Shipping\Contracts\ProvidesLegacyOrderData;
 use Core45\Shipping\Contracts\ShippingHandler;
 use Core45\Shipping\DeliveryPoint;
 use Core45\Shipping\Doctor\DoctorCheck;
@@ -43,15 +44,18 @@ use Throwable;
 /**
  * InPost parcel lockers (Paczkomaty), key 'inpost_locker'.
  *
- * Registered by InPostServiceProvider only when config('inpost.register_handler') is true.
+ * Registered by InPostServiceProvider unless config('inpost.register_handler') is false.
  *
  * Shipment capabilities go through ShipX (create, labels single and bulk, tracking, cancel);
  * they need INPOST_SHIPX_TOKEN and INPOST_SHIPX_ORGANIZATION_ID. Collaborators are resolved
  * lazily from the container, so the handler stays constructible with no arguments.
  */
-final class InPostLockerHandler implements CancelsShipments, CreatesShipments, ProvidesBulkLabels, ShippingHandler, TracksShipments
+final class InPostLockerHandler implements CancelsShipments, CreatesShipments, ProvidesBulkLabels, ProvidesLegacyOrderData, ShippingHandler, TracksShipments
 {
     public const string KEY = 'inpost_locker';
+
+    /** The orders.data key of the payload orders stored before shipping-core. */
+    public const string LEGACY_ORDER_DATA_KEY = 'paczkomat';
 
     public const string CASH_ON_DELIVERY_CURRENCY = 'PLN';
 
@@ -116,29 +120,23 @@ final class InPostLockerHandler implements CancelsShipments, CreatesShipments, P
         );
     }
 
-    /**
-     * The whole paczkomat_points row of a point, in the shape orders stored under
-     * data['paczkomat']['delivery_point'] before shipping-core. Null when the row is gone.
-     *
-     * Legacy only: the host's OrderCreator keeps writing that key for old readers.
-     *
-     * @return array<string, mixed>|null
-     */
-    public function legacyPointArray(string $code): ?array
+    public function legacyOrderDataKey(): string
     {
-        return PaczkomatPoint::query()->where('name', $code)->first()?->toArray();
+        return self::LEGACY_ORDER_DATA_KEY;
     }
 
     /**
-     * The point code (InPost name) of a paczkomat_points id, for the deprecated
-     * delivery-point-selected payload {deliveryPointId: int} that predates {handler, code}.
-     * The caller still resolves the code through resolvePoint(), so a non-operating row is refused.
+     * The whole paczkomat_points row of the point under 'delivery_point', the shape orders stored
+     * as data['paczkomat']['delivery_point'] before shipping-core. Looked up by code whatever its
+     * status; null when the row is gone.
+     *
+     * @return array{delivery_point: array<string, mixed>}|null
      */
-    public function codeForLegacyId(int $id): ?string
+    public function legacyOrderData(DeliveryPoint $point): ?array
     {
-        $name = PaczkomatPoint::query()->whereKey($id)->value('name');
+        $row = PaczkomatPoint::query()->where('name', $point->code)->first();
 
-        return is_string($name) && $name !== '' ? $name : null;
+        return $row instanceof PaczkomatPoint ? ['delivery_point' => $row->toArray()] : null;
     }
 
     /**
