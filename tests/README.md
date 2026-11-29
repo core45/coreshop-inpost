@@ -13,8 +13,7 @@ The same tests run in two places.
     vendor/bin/phpstan analyse
 
 core45/coreshop-shipping-core is a private repository (`repositories` in `composer.json`), so
-`composer install` needs SSH access to it; CI uses a read-only deploy key in the
-`SHIPPING_CORE_DEPLOY_KEY` secret.
+`composer install` needs SSH access to it (there is no hosted CI; run the checks locally).
 
 `tests/TestCase.php` extends shipping-core's Testbench test case and reuses its Coreshop host
 fixtures from `vendor/core45/coreshop-shipping-core/tests` (autoload-dev maps `App\`,
