@@ -137,7 +137,7 @@ and `shipping:doctor` only warns.
 `inpost.cod_max_amount` (grosze), `inpost.cod_enabled`, `inpost.sender_*` and `inpost.pickup_*`
 (name, company, street, building_number, city, postcode, phone, email), and shipping-core's
 `shipping.order_status_sync` (D8). The COD answers of the handler read the settings first, then config.
-Only values that differ from the config default are stored; an emptied field, or one set back to its
+Each field's hint shows "Default" or "Set on this page", and the subheading explains the rule. Only values that differ from the config default are stored; an emptied field, or one set back to its
 default, removes the row, so a later `.env` change still applies. The COD limit is required only while
 COD is on.
 
@@ -150,7 +150,7 @@ characters once): a live ShipX shipment with the same reference is reused (skipp
 with every offer unavailable and ids the shop already gave up on, including a retried row's
 `meta['previous_external_ids']`), so a Retry after a lost answer never creates a second parcel; if that
 lookup fails at all, nothing is posted. A hit whose target point, parcel size, COD or insurance differs
-is refused with an error naming it (cancel it in the InPost Manager, then Retry); nothing is posted.
+is refused with an error naming it; nothing is posted. The Failed row keeps the id in `meta['conflicting_external_id']` and offers two actions: "Adopt InPost shipment :id" (re-reads it with `GET /v1/shipments/{id}`, refuses cancelled, rejected or other-reference ones, then takes over its point, size and amounts) and "Ignore shipment :id" (Retry then creates a new parcel). Cancelling it in the InPost Manager, then Retry, also works.
 A 4xx on create is stored as Failed with InPost's message; a timeout or 5xx leaves the row claimed with
 "outcome unknown". Insurance is offered and sent in PLN only. The parcel size is the
 smallest A/B/C that fits the products (`width_mm`, `height_mm`, `depth_mm`, `unit_weight_g`) when the
@@ -158,8 +158,9 @@ order travels as one parcel; otherwise the settings default. Over 25 kg is refus
 `PollShipXShipment` (queued, unique per shipment, 15 s doubling to 15 min, not dispatched on the sync
 queue) waits for `confirmed` (tracking number) or for every offer being unavailable (Failed through
 `ShipmentService::markFailed()`, with the reasons in `error`). A tracking 404 reads the shipment
-endpoint instead only for a Confirmed parcel with no tracking history yet. A cancel answered 404 counts
-as cancelled.
+endpoint instead only for a Confirmed parcel with no tracking history yet. A cancel answered 404 is confirmed with
+`GET /v1/shipments/{id}`: a second 404 or status `canceled` cancels the row; a live shipment or a failed GET refuses
+with a clear error and changes nothing.
 Labels exist from `confirmed` on; bulk labels take up to 100 shipments in one call. Cancel is offered
 only in `created`/`offers_prepared`. Courier pickups (`dispatch_order`) are ordered on the
 "InPost courier pickups" page; the shipments are claimed (pending) under row locks, in id order, before the call. A lost
@@ -179,7 +180,7 @@ rate-limited (120/min per IP). Wrong or unset secret → 404 (`hash_equals`); cl
 shipment is looked up by its ShipX id (or tracking number) and re-read from the API by a queued
 `RefreshShipXShipment` job (unique per shipment until it starts), and the change goes through
 shipping-core's idempotent `applyTracking()`. Unknown shipments, and any failure while handling the call,
-answer 200 (logged). The IP check uses `$request->ip()` (an IPv4-mapped IPv6 address counts as IPv4), so
+answer 200 (logged). The refresh job retries with backoff when ShipX is unreachable, times out or answers 5xx (`ShipmentOperationFailed::$transient`); a 4xx or the last attempt is logged and dropped. The IP check uses `$request->ip()` (an IPv4-mapped IPv6 address counts as IPv4), so
 behind a proxy or CDN `TRUSTED_PROXIES` must list the proxy addresses explicitly; a trust-any-peer value
 (`*`, `**`, `REMOTE_ADDR`, `0.0.0.0/0`, `::/0`) lets a client choose its IP via `X-Forwarded-For`
 (`shipping:doctor`: an error while the webhook is on). The host keeps `/webhooks` 404s out of its 404 log. Paste

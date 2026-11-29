@@ -413,7 +413,7 @@ Ask the owner for these values. They are business choices, not defaults to copy:
 - **Insurance and pay at the locker**: default insurance in grosze (empty is none), whether pay at the locker (cash on delivery) is on, and its highest total in grosze (default 500000 = 5 000 PLN, to be checked against the shop's InPost contract).
 - **Order status sync (D8)**: whether a confirmed shipment moves the order to SHIPPED and mails the tracking link, and whether an all-delivered order becomes DELIVERED. On by default. It is shipping-core's setting `shipping.order_status_sync`.
 
-Only values that differ from the config default are stored. An emptied field removes the row, so a later `.env` change still applies.
+The page subheading explains this, and each field is marked "Default" (follows config or `.env`) or "Set on this page". Only values that differ from the config default are stored. An emptied field removes the row, so a later `.env` change still applies.
 
 Pay at the locker also needs the payment rule in `config/coreshop-shipping.php` `payment_rules.on_delivery_by_handler['inpost_locker']` to hold the id of the shop's "pay at the locker" payment method. Use the id from the shop's payment methods table; never copy 10 without checking. See `Payment rules` in the shipping-core file. Doctor id `core.payment_rules` fails when it does not match.
 
