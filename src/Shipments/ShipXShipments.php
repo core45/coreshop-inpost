@@ -96,6 +96,55 @@ final readonly class ShipXShipments
     }
 
     /**
+     * GET /v1/shipments/{id} for the Adopt action: ShipX shipment $externalId, found by this
+     * row's reference and refused as different, becomes the row's parcel as ShipX has it now
+     * (point, size, amounts, sending method), provided it still carries the row's reference,
+     * is not cancelled and not rejected (every offer unavailable).
+     *
+     * @throws ShipmentOperationFailed
+     */
+    public function adopt(Shipment $shipment, string $externalId): ShipmentResult
+    {
+        try {
+            $body = $this->client->shipment($externalId);
+        } catch (ShipXException $exception) {
+            throw ShipmentOperationFailed::carrier($exception->adminMessage(), transient: !$exception->isRejection());
+        }
+
+        if (!is_scalar($body['id'] ?? null) || (string) $body['id'] !== $externalId
+            || ($body['reference'] ?? null) !== self::shipXReference((string) $shipment->reference)) {
+            throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.adopt_other_reference', ['id' => $externalId]));
+        }
+
+        if (($body['status'] ?? null) === 'canceled') {
+            throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.adopt_cancelled', ['id' => $externalId]));
+        }
+
+        $failure = $this->failureReason($body);
+
+        if ($failure !== null) {
+            throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.adopt_rejected', ['id' => $externalId, 'reason' => $failure]));
+        }
+
+        $found = $this->result($body, [], fromLookup: true);
+        $attributes = is_array($body['custom_attributes'] ?? null) ? $body['custom_attributes'] : [];
+        $cod = self::minorAmount($body['cod'] ?? null);
+        $insurance = self::minorAmount($body['insurance'] ?? null);
+
+        return new ShipmentResult(
+            externalId: $found->externalId,
+            status: $found->status,
+            carrierStatus: $found->carrierStatus,
+            trackingNumber: $found->trackingNumber,
+            raw: $found->raw,
+            targetPointCode: is_string($attributes['target_point'] ?? null) && $attributes['target_point'] !== '' ? $attributes['target_point'] : null,
+            parcelTemplate: self::parcelTemplate($body),
+            codAmount: $cod > 0 ? $cod : null,
+            insuranceAmount: $insurance > 0 ? $insurance : null,
+        );
+    }
+
+    /**
      * The ShipX request body for one locker parcel.
      *
      * @return array<string, mixed>
@@ -507,10 +556,14 @@ final readonly class ShipXShipments
         }
 
         if ($differences !== []) {
-            throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.reference_mismatch', [
-                'id' => is_scalar($found['id'] ?? null) ? (string) $found['id'] : '-',
+            $id = is_scalar($found['id'] ?? null) ? (string) $found['id'] : '-';
+
+            throw ShipmentOperationFailed::conflict(__('inpost::shipx.errors.reference_mismatch', [
+                'id' => $id,
                 'fields' => implode(', ', $differences),
-            ]));
+                'adopt' => __('coreshop-shipping::shipments.actions.adopt_existing', ['carrier' => InPostLockerHandler::CARRIER_NAME, 'id' => $id]),
+                'ignore' => __('coreshop-shipping::shipments.actions.ignore_existing', ['id' => $id]),
+            ]), $id);
         }
     }
 

@@ -24,6 +24,7 @@ use Core45\InPost\ShipX\ShipXException;
 use Core45\InPost\ShipX\ShipXStatusMap;
 use Core45\InPost\Support\QueueConnection;
 use Core45\InPost\Support\SyncSchedule;
+use Core45\Shipping\Contracts\Capabilities\AdoptsExistingShipments;
 use Core45\Shipping\Contracts\Capabilities\CancelsShipments;
 use Core45\Shipping\Contracts\Capabilities\CreatesReturns;
 use Core45\Shipping\Contracts\Capabilities\CreatesShipments;
@@ -58,7 +59,7 @@ use Throwable;
  * Registered by InPostServiceProvider unless config('inpost.register_handler') is false.
  *
  * Shipment capabilities go through ShipX (create, labels single and bulk, tracking, cancel,
- * courier pickups);
+ * courier pickups, adopting a shipment found by reference);
  * they need INPOST_SHIPX_TOKEN and INPOST_SHIPX_ORGANIZATION_ID. Returns go through the InPost
  * Returns API and are offered only while INPOST_RETURNS_CLIENT_ID, _CLIENT_SECRET and
  * _ORGANIZATION_ID are set (D9); return rows are tracked by tracking number. Collaborators are resolved
@@ -67,7 +68,7 @@ use Throwable;
  * $hostBasePath is the host root the doctor's leftover checks scan (default base_path()); only
  * tests pass one.
  */
-final readonly class InPostLockerHandler implements CancelsShipments, CreatesReturns, CreatesShipments, OrdersPickups, ProvidesBulkLabels, ProvidesLegacyOrderData, ShippingHandler, TracksShipments
+final readonly class InPostLockerHandler implements AdoptsExistingShipments, CancelsShipments, CreatesReturns, CreatesShipments, OrdersPickups, ProvidesBulkLabels, ProvidesLegacyOrderData, ShippingHandler, TracksShipments
 {
     public const string KEY = 'inpost_locker';
 
@@ -75,6 +76,9 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
     public const string LEGACY_ORDER_DATA_KEY = 'paczkomat';
 
     public const string CASH_ON_DELIVERY_CURRENCY = 'PLN';
+
+    /** The carrier's brand, not translated: the Adopt and Ignore actions and their messages name it. */
+    public const string CARRIER_NAME = 'InPost';
 
     /** What the webhook route accepts as its secret path segment (routes/shipx.php). */
     public const string WEBHOOK_SECRET_PATTERN = '/^[A-Za-z0-9_-]{16,200}\z/';
@@ -284,6 +288,20 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesRet
         }
 
         return str_replace(':number', rawurlencode($number), (string) config('inpost.shipx.tracking_url', 'https://inpost.pl/sledzenie-przesylek?number=:number'));
+    }
+
+    public function carrierName(): string
+    {
+        return self::CARRIER_NAME;
+    }
+
+    /**
+     * A ShipX shipment found by reference but refused as different (Adopt on the order's
+     * shipments): re-read and taken over as ShipX has it.
+     */
+    public function adoptExistingShipment(Shipment $shipment, string $externalId): ShipmentResult
+    {
+        return self::shipX()->adopt($shipment, $externalId);
     }
 
     /**
