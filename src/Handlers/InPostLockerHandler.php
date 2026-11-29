@@ -38,7 +38,10 @@ use Core45\Shipping\Shipments\Data\TrackingResult;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 use RuntimeException;
+use SplFileInfo;
 use Throwable;
 
 /**
@@ -49,8 +52,11 @@ use Throwable;
  * Shipment capabilities go through ShipX (create, labels single and bulk, tracking, cancel);
  * they need INPOST_SHIPX_TOKEN and INPOST_SHIPX_ORGANIZATION_ID. Collaborators are resolved
  * lazily from the container, so the handler stays constructible with no arguments.
+ *
+ * $hostBasePath is the host root the doctor's leftover checks scan (default base_path()); only
+ * tests pass one.
  */
-final class InPostLockerHandler implements CancelsShipments, CreatesShipments, ProvidesBulkLabels, ProvidesLegacyOrderData, ShippingHandler, TracksShipments
+final readonly class InPostLockerHandler implements CancelsShipments, CreatesShipments, ProvidesBulkLabels, ProvidesLegacyOrderData, ShippingHandler, TracksShipments
 {
     public const string KEY = 'inpost_locker';
 
@@ -67,6 +73,19 @@ final class InPostLockerHandler implements CancelsShipments, CreatesShipments, P
 
     /** The points API has no country field and serves Polish points only. */
     private const string COUNTRY = 'PL';
+
+    /** The model this package replaced in the host, and where the host kept it. */
+    private const string HOST_MODEL = 'App\\Models\\PaczkomatPoint';
+
+    private const string HOST_MODEL_FILE = 'app/Models/PaczkomatPoint.php';
+
+    /** Names of the Livewire picker this package replaced in the host (component name, class). */
+    private const array HOST_PICKER_NAMES = ['paczkomat-delivery-point-search', 'PaczkomatDeliveryPointSearch'];
+
+    /** Files listed per leftover check before "and N more". */
+    private const int MAX_LISTED = 20;
+
+    public function __construct(private ?string $hostBasePath = null) {}
 
     public function key(): string
     {
@@ -271,8 +290,11 @@ final class InPostLockerHandler implements CancelsShipments, CreatesShipments, P
      */
     public function diagnose(): array
     {
+        // File checks only, so they still report while a table or column is missing.
+        $leftovers = $this->hostLeftoverChecks();
+
         try {
-            return [...$this->collectChecks(), ...$this->shipXChecks()];
+            return [...$this->collectChecks(), ...$this->shipXChecks(), ...$leftovers];
         } catch (Throwable $exception) {
             return [new DoctorCheck(
                 id: 'inpost.diagnose_failed',
@@ -281,8 +303,127 @@ final class InPostLockerHandler implements CancelsShipments, CreatesShipments, P
                 message: 'The InPost locker checks could not run (missing table or column?): '.$exception->getMessage(),
                 anchor: 'inpost_locker',
                 fix: 'Run php artisan migrate --pretend, then php artisan migrate, then re-run php artisan shipping:doctor.',
-            )];
+            ), ...$leftovers];
         }
+    }
+
+    /**
+     * Host code this package replaced (plan §2.1): the App\Models\PaczkomatPoint model and the
+     * paczkomat-delivery-point-search picker. A sibling shop that installs the package learns
+     * here to delete them. A file scan, not class_exists(): a stale optimized classmap would
+     * include a deleted file and turn the warning into an exception.
+     *
+     * @return list<DoctorCheck>
+     */
+    private function hostLeftoverChecks(): array
+    {
+        $root = rtrim($this->hostBasePath ?? base_path(), '/');
+        $checks = [];
+
+        $modelFiles = $this->hostFilesMatching($root, ['app', 'database/factories'], [], [self::HOST_MODEL]);
+
+        if (is_file($root.'/'.self::HOST_MODEL_FILE)) {
+            $modelFiles = array_values(array_unique([self::HOST_MODEL_FILE, ...$modelFiles]));
+        }
+
+        if ($modelFiles !== []) {
+            $checks[] = new DoctorCheck(
+                id: 'inpost.host_model_leftover',
+                passed: false,
+                severity: DoctorSeverity::Error,
+                message: 'The host still has '.self::HOST_MODEL.', which core45/coreshop-inpost replaces: '.self::listFiles($modelFiles).'.',
+                file: $modelFiles[0],
+                anchor: self::HOST_MODEL,
+                fix: 'Use Core45\\InPost\\Models\\PaczkomatPoint (same paczkomat_points table) and its factory, whose inactive() state is nonOperating(); then delete '.self::HOST_MODEL_FILE.', its factory and its policy (the package maps its own).',
+            );
+        }
+
+        $pickerFiles = $this->hostFilesMatching($root, ['app', 'resources'], self::HOST_PICKER_NAMES, self::HOST_PICKER_NAMES);
+
+        if ($pickerFiles !== []) {
+            $checks[] = new DoctorCheck(
+                id: 'inpost.host_picker_leftover',
+                passed: false,
+                severity: DoctorSeverity::Error,
+                message: 'The host still has the paczkomat-delivery-point-search picker, which '.InPostLockerPicker::NAME.' replaces: '.self::listFiles($pickerFiles).'.',
+                file: $pickerFiles[0],
+                anchor: self::HOST_PICKER_NAMES[0],
+                fix: 'Mount the picker from the handler (<livewire:dynamic-component :is="$handler->pickerComponent()" />, which gives '.InPostLockerPicker::NAME.'), then delete the old component class and its blade view.',
+            );
+        }
+
+        return $checks;
+    }
+
+    /**
+     * PHP files (blade views included) under $directories of $root whose name contains one of
+     * $nameNeedles or whose contents contain one of $contentNeedles, relative to $root and sorted.
+     *
+     * @param  list<string>  $directories
+     * @param  list<string>  $nameNeedles
+     * @param  list<string>  $contentNeedles
+     * @return list<string>
+     */
+    private function hostFilesMatching(string $root, array $directories, array $nameNeedles, array $contentNeedles): array
+    {
+        $matches = [];
+
+        foreach ($directories as $directory) {
+            if (!is_dir($root.'/'.$directory)) {
+                continue;
+            }
+
+            $files = new RecursiveIteratorIterator(
+                new RecursiveDirectoryIterator($root.'/'.$directory, RecursiveDirectoryIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::LEAVES_ONLY,
+                RecursiveIteratorIterator::CATCH_GET_CHILD,
+            );
+
+            /** @var SplFileInfo $file */
+            foreach ($files as $file) {
+                if (!$file->isFile() || $file->getExtension() !== 'php' || !self::matches($file, $nameNeedles, $contentNeedles)) {
+                    continue;
+                }
+
+                $matches[] = substr($file->getPathname(), strlen($root) + 1);
+            }
+        }
+
+        sort($matches);
+
+        return $matches;
+    }
+
+    /**
+     * @param  list<string>  $nameNeedles
+     * @param  list<string>  $contentNeedles
+     */
+    private static function matches(SplFileInfo $file, array $nameNeedles, array $contentNeedles): bool
+    {
+        foreach ($nameNeedles as $needle) {
+            if (str_contains($file->getFilename(), $needle)) {
+                return true;
+            }
+        }
+
+        $contents = is_readable($file->getPathname()) ? @file_get_contents($file->getPathname()) : false;
+
+        if ($contents === false) {
+            return false;
+        }
+
+        return array_any($contentNeedles, fn ($needle) => str_contains($contents, $needle));
+    }
+
+    /**
+     * @param  non-empty-list<string>  $files
+     */
+    private static function listFiles(array $files): string
+    {
+        $shown = array_slice($files, 0, self::MAX_LISTED);
+        $more = count($files) - count($shown);
+
+        return implode(', ', $shown).($more > 0 ? " and {$more} more" : '');
     }
 
     /**
