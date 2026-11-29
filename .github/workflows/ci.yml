@@ -2,12 +2,23 @@ name: CI
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   tests:
     name: PHP ${{ matrix.php }}
     runs-on: ubuntu-latest
+    # Pull requests from forks get no secrets, so they cannot install the private shipping core.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     strategy:
       fail-fast: false
@@ -23,6 +34,16 @@ jobs:
           extensions: mbstring, intl, pdo_sqlite, sqlite3, fileinfo
           coverage: none
 
+      - name: Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ matrix.php }}-${{ hashFiles('composer.json') }}
+          restore-keys: composer-${{ matrix.php }}-
+
       # core45/coreshop-shipping-core is a private repository (composer.json "repositories"):
       # a read-only deploy key of that repository, stored in this repository's secrets.
       - uses: webfactory/ssh-agent@v0.9.0
@@ -34,6 +55,10 @@ jobs:
 
       - name: Install dependencies
         run: composer install --prefer-dist --no-interaction --no-progress
+
+      # The key is needed only for the install; the test and analysis steps run without it.
+      - name: Unload the deploy key
+        run: ssh-add -D
 
       - name: Tests
         run: vendor/bin/pest
