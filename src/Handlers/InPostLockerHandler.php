@@ -89,6 +89,31 @@ final class InPostLockerHandler implements ShippingHandler
         );
     }
 
+    /**
+     * The whole paczkomat_points row of a point, in the shape orders stored under
+     * data['paczkomat']['delivery_point'] before shipping-core. Null when the row is gone.
+     *
+     * Legacy only: the host's OrderCreator keeps writing that key for old readers.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function legacyPointArray(string $code): ?array
+    {
+        return PaczkomatPoint::query()->where('name', $code)->first()?->toArray();
+    }
+
+    /**
+     * The point code (InPost name) of a paczkomat_points id, for the deprecated
+     * delivery-point-selected payload {deliveryPointId: int} that predates {handler, code}.
+     * The caller still resolves the code through resolvePoint(), so a non-operating row is refused.
+     */
+    public function codeForLegacyId(int $id): ?string
+    {
+        $name = PaczkomatPoint::query()->whereKey($id)->value('name');
+
+        return is_string($name) && $name !== '' ? $name : null;
+    }
+
     public function supportsCashOnDelivery(): bool
     {
         return (bool) config('inpost.cod.enabled', true);

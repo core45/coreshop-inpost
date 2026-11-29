@@ -54,7 +54,9 @@ one). It also refuses, unless `--force`, a list with no operating point or with 
 points than `min-ratio` of those stored, so a changed `status` field cannot switch every locker
 off. A complete list is upserted by point `name` in one
 transaction (row ids stay stable); stored points missing from it get status `NonOperating` and
-are never deleted. The scheduler runs it with a 60-minute overlap lock. The time of the last
+are never deleted. Only `Operating` counts as operating; the API also returns `Created` and
+`Disabled` (checked against the live API on 2026-11-29: 34 973 points, 70 pages of 500, `count`
+reported, no token needed). The scheduler runs it with a 60-minute overlap lock. The time of the last
 successful sync is `MAX(paczkomat_points.updated_at)` (every written row gets the same
 timestamp), so no cache key or extra table is needed and `cache:clear` cannot fake a stale sync.
 

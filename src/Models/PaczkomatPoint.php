@@ -44,7 +44,11 @@ class PaczkomatPoint extends Model
     /** The only status the API uses for a point that accepts parcels. */
     public const string STATUS_OPERATING = 'Operating';
 
-    /** Set by inpost:sync-points on a point missing from a complete fetch. */
+    /**
+     * Set by inpost:sync-points on a point missing from a complete fetch. Deliberately not one
+     * of the API's own values (Operating, Created, Disabled seen on 2026-11-29), so a vanished
+     * point stays distinguishable from one InPost switched off.
+     */
     public const string STATUS_NON_OPERATING = 'NonOperating';
 
     protected $table = 'paczkomat_points';
