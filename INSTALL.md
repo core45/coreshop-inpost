@@ -173,8 +173,8 @@ Expect: `--pretend` prints each pending migration as a header line (the migratio
   2026_11_28_000000_add_handler_to_shippings_table ...........................
   ⇂ alter table `shippings` add `handler` varchar(50) null
   ⇂ alter table `shippings` add index `shippings_handler_index`(`handler`)
-  2026_11_28_000001_drop_indexnow_tables_permissions_and_settings ............
-  ⇂ drop table if exists `indexnow_submissions`
+  2026_11_28_000001_drop_legacy_reports_table ................................
+  ⇂ drop table if exists `legacy_reports`
   2026_11_28_000003_drop_geo_scoring_tables_and_permissions ..................
   ⇂ drop table if exists `geo_score_snapshots`
   2026_11_28_100000_create_shipments_table ...................................
@@ -185,9 +185,9 @@ Expect: `--pretend` prints each pending migration as a header line (the migratio
   ⇂ alter table `paczkomat_points` add `missing_since` timestamp null
 ```
 
-The migrations of the two packages are: `add_handler_to_shippings_table`, `create_shipments_table`, `create_shipment_events_table`, and (InPost) `create_paczkomat_points_table` (only when the table does not exist), `add_search_columns_to_paczkomat_points_table`, `add_missing_since_to_paczkomat_points_table`. Other pending migrations of the shop may also be listed, as in the example (the `drop_indexnow...` and `drop_geo...` ones are not from these packages). A shop may also carry its own migration that binds a row to the handler (this shop has `bind_locker_shipping_to_inpost_handler`); that is not an error. That host migration throws when `shippings.handler` is missing, so run the package migrations first.
+The migrations of the two packages are: `add_handler_to_shippings_table`, `create_shipments_table`, `create_shipment_events_table`, and (InPost) `create_paczkomat_points_table` (only when the table does not exist), `add_search_columns_to_paczkomat_points_table`, `add_missing_since_to_paczkomat_points_table`. Other pending migrations of the shop may also be listed, as in the example (the `drop_legacy_reports...` and `drop_geo...` ones are not from these packages). A shop may also carry its own migration that binds a row to the handler (this shop has `bind_locker_shipping_to_inpost_handler`); that is not an error. That host migration throws when `shippings.handler` is missing, so run the package migrations first.
 
-Read the header lines first. A `drop` or `rename` statement under a header that is **not** one of the package migrations: stop and ask the owner before step 3, because `php artisan migrate` runs every pending migration, not only these (in the example above it would drop `indexnow_submissions` and `geo_score_snapshots`). To list only the headers and the destructive statements:
+Read the header lines first. A `drop` or `rename` statement under a header that is **not** one of the package migrations: stop and ask the owner before step 3, because `php artisan migrate` runs every pending migration, not only these (in the example above it would drop `legacy_reports` and `geo_score_snapshots`). To list only the headers and the destructive statements:
 
 ```bash
 php artisan migrate --pretend | grep -iE '^\s+[0-9]{4}_[0-9]{2}_[0-9]{2}_|drop |rename '
