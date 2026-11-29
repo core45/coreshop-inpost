@@ -31,7 +31,14 @@ echo "exit=$?"
 ```
 
 Expect: one JSON object `{"ok": ..., "checks": [...]}` and then `exit=0` or `exit=1`.
-If `"ok": true` and `exit=0`: the shop is already installed. Stop. Report "already installed".
+Exit 0 alone is not enough: another carrier package can make doctor pass in a shop where InPost is not installed. Check that InPost's own checks are present:
+
+```bash
+php artisan shipping:doctor --json | jq -e '.ok and ([.checks[].id | select(startswith("inpost."))] | length > 0)'
+```
+
+If it prints `true`: the shop is already installed. Stop. Report "already installed".
+If it prints `false` because no `inpost.*` id is listed: the package is not installed or not loaded. Go to Composer.
 If the command is not found (`There are no commands defined in the "shipping" namespace`): go to Composer.
 
 Each check in `checks` has: `id`, `passed`, `severity` (`error` or `warning`), `message`, `file`, `anchor`, `fix`, `install_section`.

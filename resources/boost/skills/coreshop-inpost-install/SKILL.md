@@ -17,7 +17,7 @@ The full procedure is `vendor/core45/coreshop-inpost/INSTALL.md`. Read it once, 
 
 ## Loop
 
-1. `php artisan shipping:doctor --json`. Exit 0 means already installed: stop.
+1. `php artisan shipping:doctor --json | jq -e '.ok and ([.checks[].id | select(startswith("inpost."))] | length > 0)'`. `true` means already installed: stop. Exit 0 of doctor alone does not count (another carrier package can make it pass); when no `inpost.*` id is listed, the package is not installed or not loaded: start at Composer.
 2. Take the first failed check with severity `error`. Open the INSTALL.md section its `install_section` names (`core.*` and `host.*` ids: `vendor/core45/coreshop-shipping-core/INSTALL.md`). Do that section only.
 3. Run doctor again. Same failed id twice: stop and ask the owner.
 
