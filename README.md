@@ -1,11 +1,11 @@
 # core45/coreshop-inpost
 
-To install, tell your AI agent:
+To install, run `composer require core45/coreshop-shipping-core core45/coreshop-inpost`, then tell your AI agent:
 
 > Install and configure core45/coreshop-inpost by following vendor/core45/coreshop-inpost/INSTALL.md.
 
-(`INSTALL.md` and the Boost skill arrive in Phase 3 of the shipping-packages plan; until then
-follow the manual steps below.)
+Once the shop has the one-time shipping rule (`vendor/core45/coreshop-shipping-core/INSTALL.md`), the shorter
+"Install and configure core45/coreshop-inpost" also works. The manual steps are below.
 
 InPost parcel lockers (Paczkomaty) for Coreshop: the `paczkomat_points` table and its nightly
 sync from the public InPost points API, the `inpost-locker-picker` Livewire picker, the
