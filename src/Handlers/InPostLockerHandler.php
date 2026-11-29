@@ -30,6 +30,7 @@ use Core45\Shipping\Contracts\Capabilities\CreatesReturns;
 use Core45\Shipping\Contracts\Capabilities\CreatesShipments;
 use Core45\Shipping\Contracts\Capabilities\OrdersPickups;
 use Core45\Shipping\Contracts\Capabilities\ProvidesBulkLabels;
+use Core45\Shipping\Contracts\Capabilities\ReconcilesReturns;
 use Core45\Shipping\Contracts\Capabilities\TracksShipments;
 use Core45\Shipping\Contracts\ProvidesLegacyOrderData;
 use Core45\Shipping\Contracts\ShippingHandler;
@@ -68,7 +69,7 @@ use Throwable;
  * $hostBasePath is the host root the doctor's leftover checks scan (default base_path()); only
  * tests pass one.
  */
-final readonly class InPostLockerHandler implements AdoptsExistingShipments, CancelsShipments, CreatesReturns, CreatesShipments, OrdersPickups, ProvidesBulkLabels, ProvidesLegacyOrderData, ShippingHandler, TracksShipments
+final readonly class InPostLockerHandler implements AdoptsExistingShipments, CancelsShipments, CreatesReturns, CreatesShipments, OrdersPickups, ProvidesBulkLabels, ProvidesLegacyOrderData, ReconcilesReturns, ShippingHandler, TracksShipments
 {
     public const string KEY = 'inpost_locker';
 
@@ -347,6 +348,20 @@ final readonly class InPostLockerHandler implements AdoptsExistingShipments, Can
     public function createReturn(Shipment $original): ReturnResult
     {
         return self::returns()->create($original);
+    }
+
+    /**
+     * The Returns API looks a return up by id only, so after a lost answer the admin finds it
+     * in the InPost Returns panel by these references.
+     */
+    public function returnReconciliationHint(Shipment $return): string
+    {
+        return InPostReturns::reconciliationHint($return);
+    }
+
+    public function adoptExistingReturn(Shipment $return, string $externalId): ReturnResult
+    {
+        return self::returns()->adoptExisting($return, $externalId);
     }
 
     private static function returns(): InPostReturns
@@ -762,7 +777,33 @@ final readonly class InPostLockerHandler implements AdoptsExistingShipments, Can
         return array_values(array_filter([
             $this->returnsTokenCheck(),
             $this->returnsExpirationCheck(),
+            $this->returnsSandboxCheck(),
         ]));
+    }
+
+    /**
+     * Returns and ShipX of one shop talk to the same environment: stage returns of production
+     * parcels (or the other way round) are never found or tracked.
+     */
+    private function returnsSandboxCheck(): ?DoctorCheck
+    {
+        $returnsSandbox = (bool) config('inpost.returns.sandbox');
+        $shipXSandbox = (bool) config('inpost.shipx.sandbox');
+
+        if (!ShipXClient::isConfigured() || $returnsSandbox === $shipXSandbox) {
+            return null;
+        }
+
+        return new DoctorCheck(
+            id: 'inpost.returns_sandbox_mismatch',
+            passed: false,
+            severity: DoctorSeverity::Warning,
+            message: 'INPOST_RETURNS_SANDBOX is '.($returnsSandbox ? 'true' : 'false').' but INPOST_SHIPX_SANDBOX is '.($shipXSandbox ? 'true' : 'false').': returns go to the '.($returnsSandbox ? 'stage' : 'production').' Returns API while parcels go to the '.($shipXSandbox ? 'sandbox' : 'production').' ShipX API.',
+            file: '.env',
+            anchor: 'INPOST_RETURNS_SANDBOX',
+            fix: 'Set INPOST_RETURNS_SANDBOX and INPOST_SHIPX_SANDBOX to the same value (both true while testing, both false in production).',
+            installSection: 'Returns',
+        );
     }
 
     private function returnsTokenCheck(): ?DoctorCheck
@@ -799,10 +840,10 @@ final readonly class InPostLockerHandler implements AdoptsExistingShipments, Can
             id: 'inpost.returns_expiration_days',
             passed: false,
             severity: DoctorSeverity::Warning,
-            message: 'INPOST_RETURNS_EXPIRATION_DAYS must be a number of at least '.InPostReturns::MIN_EXPIRATION_DAYS.' (InPost\'s minimum); returns use '.InPostReturns::expirationDays().' days.',
+            message: 'INPOST_RETURNS_EXPIRATION_DAYS must be a number from '.InPostReturns::MIN_EXPIRATION_DAYS.' (InPost\'s minimum) to '.InPostReturns::MAX_LABEL_LINK_DAYS.' (the longest life of the mailed label link); returns use '.InPostReturns::expirationDays().' days.',
             file: '.env',
             anchor: 'INPOST_RETURNS_EXPIRATION_DAYS',
-            fix: 'Set INPOST_RETURNS_EXPIRATION_DAYS to 7 or more, or remove it (default 14).',
+            fix: 'Set INPOST_RETURNS_EXPIRATION_DAYS to a number from 7 to 60, or remove it (default 14).',
             installSection: 'Returns',
         );
     }

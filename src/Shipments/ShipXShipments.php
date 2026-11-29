@@ -14,6 +14,7 @@ use Core45\InPost\Settings\InPostSettings;
 use Core45\InPost\ShipX\ShipXClient;
 use Core45\InPost\ShipX\ShipXException;
 use Core45\InPost\ShipX\ShipXStatusMap;
+use Core45\InPost\Support\PhoneNumber;
 use Core45\Shipping\Enums\ShipmentStatus;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
 use Core45\Shipping\Models\Shipment;
@@ -747,7 +748,8 @@ final readonly class ShipXShipments
     }
 
     /**
-     * A Polish phone number as ShipX wants it: 9 digits, no prefix. Null when it is not one.
+     * A Polish phone number as ShipX wants it: 9 digits, no prefix (a "(0)" trunk prefix is
+     * dropped first). Null when it is not one.
      */
     public static function phone(mixed $value): ?string
     {
@@ -755,7 +757,7 @@ final readonly class ShipXShipments
             return null;
         }
 
-        $digits = preg_replace('/\D/', '', $value) ?? '';
+        $digits = preg_replace('/\D/', '', PhoneNumber::withoutTrunkZero($value)) ?? '';
 
         if (strlen($digits) === 11 && str_starts_with($digits, '48')) {
             $digits = substr($digits, 2);

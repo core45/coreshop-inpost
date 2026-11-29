@@ -8,11 +8,16 @@ return [
         'not_configured' => 'Zwroty InPost nie są skonfigurowane: ustaw INPOST_RETURNS_CLIENT_ID, INPOST_RETURNS_CLIENT_SECRET i INPOST_RETURNS_ORGANIZATION_ID w .env.',
         'no_order' => 'Zamówienie tej przesyłki już nie istnieje.',
         'sender_email' => 'Zamówienie nie ma adresu e-mail klienta, którego InPost wymaga do zarejestrowania zwrotu.',
-        'sender_phone' => 'Zamówienie nie ma użytecznego numeru telefonu klienta (polski numer 9-cyfrowy albo międzynarodowy +...), którego InPost wymaga do zarejestrowania zwrotu.',
+        'sender_phone' => 'Zamówienie nie ma użytecznego numeru telefonu klienta (międzynarodowy +... albo numer 9-cyfrowy dla zamówienia z Polski), którego InPost wymaga do zarejestrowania zwrotu.',
         'token' => 'Nie udało się zalogować do Zwrotów InPost (:reason). Nic nie zostało wysłane do InPost; sprawdź INPOST_RETURNS_CLIENT_ID, INPOST_RETURNS_CLIENT_SECRET i INPOST_RETURNS_SANDBOX, a potem spróbuj ponownie.',
         'unreachable' => 'Brak połączenia ze Zwrotami InPost. Spróbuj ponownie za chwilę.',
         'api' => 'InPost odrzucił zwrot (HTTP :status, :code): :message Szczegóły: :details',
+        'lookup_not_found' => 'W Zwrotach InPost nie ma zwrotu o identyfikatorze :id. Skopiuj identyfikator zwrotu z panelu Zwrotów InPost.',
+        'lookup_mismatch' => 'Zwrot InPost :id należy do innej przesyłki: ten zwrot wymaga referencji :client_id i numeru zamówienia :order.',
+        'instructions_pending' => 'InPost nie przesłał jeszcze kodu zwrotu ani numeru przesyłki, więc klient nie dostał e-maila. Zaplanowane inpost:refresh-shipments zapyta InPost ponownie i wyśle e-mail, gdy któryś się pojawi.',
     ],
+
+    'reconcile_hint' => 'W panelu Zwrotów InPost poszukaj zwrotu z referencją (clientId) :client_id i numerem zamówienia :order.',
 
     'mail' => [
         'subject' => 'Zwrot zamówienia :order',

@@ -19,7 +19,7 @@ declare(strict_types=1);
 |     cod: array{enabled: bool, max_amount: mixed},
 |     shipx: array{token: string|null, organization_id: string|null, sandbox: bool, webhook_secret: string|null, webhook_cidr: string, label_format: string, label_type: string, timeout: int, connect_timeout: int, tracking_url: string, poll: array{max_attempts: int}, refresh: array{enabled: bool, cron: string, max_age_days: int, chunk: int}},
 |     shipments: array{sending_method: string, dropoff_point: string|null, parcel_template: string, insurance_amount: int|null, sender: array<string, string|null>, pickup: array<string, string|null>},
-|     returns: array{client_id: string|null, client_secret: string|null, organization_id: string|null, sandbox: bool, drop_off_code: bool, expiration_days: int, timeout: int, connect_timeout: int},
+|     returns: array{client_id: string|null, client_secret: string|null, organization_id: string|null, sandbox: bool, drop_off_code: bool, expiration_days: int, client_prefix: string|null, timeout: int, connect_timeout: int},
 |     filament: array{panel_id: string, navigation_group: string|null},
 | }
 */
@@ -231,8 +231,18 @@ return [
         */
         'drop_off_code' => (bool) env('INPOST_RETURNS_DROP_OFF_CODE', true),
 
-        /* Days the return stays valid; InPost needs at least 7 (smaller values become 7). */
+        /*
+        | Days the return stays valid: 7 (InPost's minimum) to 60 (the longest life of the
+        | mailed label link); values outside become 7 or 60 and shipping:doctor warns.
+        */
         'expiration_days' => (int) env('INPOST_RETURNS_EXPIRATION_DAYS', 14),
+
+        /*
+        | Prefix of the reference (clientId) each return is sent with, before the return's
+        | row id: tells this shop's returns apart from other shops on the same InPost
+        | account. Empty: the slug of APP_NAME.
+        */
+        'client_prefix' => env('INPOST_RETURNS_CLIENT_PREFIX'),
 
         /* Seconds per request and for the connection. */
         'timeout' => (int) env('INPOST_RETURNS_TIMEOUT', 20),

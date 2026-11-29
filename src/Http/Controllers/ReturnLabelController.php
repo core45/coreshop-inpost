@@ -7,6 +7,7 @@ namespace Core45\InPost\Http\Controllers;
 use Core45\InPost\Handlers\InPostLockerHandler;
 use Core45\InPost\Returns\InPostReturns;
 use Core45\InPost\Returns\ReturnsClient;
+use Core45\Shipping\Enums\ShipmentStatus;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
 use Core45\Shipping\Models\Shipment;
 use Illuminate\Support\Facades\Log;
@@ -16,8 +17,10 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * GET /inpost/returns/{shipment}/label: the customer's InPost return label, behind a temporary
  * signed URL (the 'signed' middleware answers 403 to an unsigned, altered or expired link).
- * The label is fetched from InPost by tracking number and streamed, never stored or cached.
- * Only InPost return rows are served; anything else is a 404.
+ * The label is fetched from InPost by tracking number and streamed, never stored or cached,
+ * always as application/pdf. A validly signed link that cannot be served (not an InPost
+ * return, no tracking number yet, cancelled or failed, Returns switched off) answers 410
+ * Gone, never 404, so the signed URL never reaches the 404 log.
  */
 final class ReturnLabelController
 {
@@ -29,8 +32,9 @@ final class ReturnLabelController
             || !$return->is_return
             || $return->handler !== InPostLockerHandler::KEY
             || !is_string($return->tracking_number) || $return->tracking_number === ''
+            || in_array($return->status, [ShipmentStatus::Cancelled, ShipmentStatus::Failed], true)
             || !ReturnsClient::isConfigured()) {
-            abort(404);
+            abort(Response::HTTP_GONE);
         }
 
         try {
@@ -48,7 +52,7 @@ final class ReturnLabelController
         $filename = basename(str_replace('\\', '/', $label->filename));
 
         return new Response($label->content, Response::HTTP_OK, [
-            'Content-Type' => $label->mimeType,
+            'Content-Type' => InPostReturns::LABEL_MIME_TYPE,
             'Content-Disposition' => HeaderUtils::makeDisposition(HeaderUtils::DISPOSITION_ATTACHMENT, $filename, 'return-label.pdf'),
             'Cache-Control' => 'no-store, private',
             'Pragma' => 'no-cache',

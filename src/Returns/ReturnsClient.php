@@ -112,6 +112,19 @@ final class ReturnsClient
     }
 
     /**
+     * GET /returns/v1/organizations/{organizationId}/shipments/{shipmentId}: one return by the
+     * id InPost gave it (the 201's id). The API has no lookup by reference (clientId).
+     *
+     * @return array<string, mixed>
+     *
+     * @throws ReturnsException
+     */
+    public function shipment(string $shipmentId): array
+    {
+        return $this->json($this->send('get', $this->organizationPath('shipments/'.rawurlencode($shipmentId))));
+    }
+
+    /**
      * GET /returns/v1/organizations/{organizationId}/shipments/{trackingNumber}/label (PDF, A4).
      *
      * @throws ReturnsException

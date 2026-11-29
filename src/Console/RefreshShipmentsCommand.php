@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace Core45\InPost\Console;
 
+use Closure;
 use Core45\InPost\Handlers\InPostLockerHandler;
+use Core45\InPost\Listeners\MailReturnInstructions;
+use Core45\InPost\Returns\InPostReturns;
 use Core45\InPost\Returns\ReturnsClient;
+use Core45\InPost\Returns\ReturnsException;
 use Core45\InPost\ShipX\ShipXClient;
 use Core45\Shipping\Enums\ShipmentStatus;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
@@ -23,6 +27,10 @@ use Illuminate\Support\Facades\Log;
  * inpost.shipx.refresh.max_age_days (ShipX keeps 45 days of tracking) from ShipX, in chunks,
  * and applies what changed. The safety net for lost webhooks and for pollers that ran out of
  * attempts. Unfinished shipments quiet for longer are skipped and counted.
+ *
+ * Before that, a registered return still missing its tracking number or drop-off code is
+ * looked up by id (InPostReturns::completeDetails()), and a return whose customer has not
+ * been mailed yet is mailed (MailReturnInstructions::send()), e.g. after a 201 without a code.
  */
 final class RefreshShipmentsCommand extends Command
 {
@@ -53,7 +61,7 @@ final class RefreshShipmentsCommand extends Command
         $failed = 0;
         $days = max(1, (int) config('inpost.shipx.refresh.max_age_days', 45));
         $cutoff = now()->subDays($days);
-        $final = array_map(static fn (ShipmentStatus $status): string => $status->value, array_filter(ShipmentStatus::cases(), static fn (ShipmentStatus $status): bool => $status->isFinal()));
+        $final = array_values(array_map(static fn (ShipmentStatus $status): string => $status->value, array_filter(ShipmentStatus::cases(), static fn (ShipmentStatus $status): bool => $status->isFinal())));
         $unfinished = static fn (): Builder => Shipment::query()
             ->where('handler', InPostLockerHandler::KEY)
             ->whereNotIn('status', $final)
@@ -72,6 +80,10 @@ final class RefreshShipmentsCommand extends Command
         };
 
         $skipped = $unfinished()->whereNot($recent)->count();
+
+        if ($returns) {
+            $this->completeReturns($final, $recent);
+        }
 
         $unfinished()
             ->where($recent)
@@ -94,5 +106,44 @@ final class RefreshShipmentsCommand extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * @param  list<string>  $final
+     * @param  Closure(Builder<Shipment>): void  $recent
+     */
+    private function completeReturns(array $final, Closure $recent): void
+    {
+        $returns = app(InPostReturns::class);
+        $mailer = app(MailReturnInstructions::class);
+        $completed = 0;
+        $mailed = 0;
+
+        Shipment::query()
+            ->where('handler', InPostLockerHandler::KEY)
+            ->where('is_return', true)
+            ->whereNotIn('status', $final)
+            ->whereNotNull('external_id')
+            ->where(static fn (Builder $query): Builder => $query->whereNull('tracking_number')->orWhereNull('meta->'.MailReturnInstructions::NOTIFIED_AT)->orWhereNull('meta->return_code'))
+            ->where($recent)
+            ->chunkById(max(1, (int) config('inpost.shipx.refresh.chunk', 100)), function (Collection $chunk) use ($returns, $mailer, &$completed, &$mailed): void {
+                foreach ($chunk as $return) {
+                    try {
+                        if ($returns->completeDetails($return)) {
+                            $completed++;
+                        }
+                    } catch (ReturnsException $exception) {
+                        $this->warn("Return {$return->id}: ".mb_substr($exception->getMessage(), 0, 300));
+                    }
+
+                    if (!isset($return->meta[MailReturnInstructions::NOTIFIED_AT]) && $mailer->send($return)) {
+                        $mailed++;
+                    }
+                }
+            });
+
+        if ($completed > 0 || $mailed > 0) {
+            $this->info("Completed {$completed} InPost return(s) from the Returns API, mailed {$mailed} customer(s).");
+        }
     }
 }
