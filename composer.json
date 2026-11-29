@@ -18,7 +18,7 @@
     ],
     "require": {
         "php": "^8.4",
-        "core45/coreshop-shipping-core": "@dev",
+        "core45/coreshop-shipping-core": "^1.0@dev",
         "dragonmantank/cron-expression": "^3.4",
         "illuminate/console": "^13.0",
         "illuminate/database": "^13.0",
@@ -33,6 +33,9 @@
         }
     },
     "extra": {
+        "branch-alias": {
+            "dev-main": "1.x-dev"
+        },
         "laravel": {
             "providers": [
                 "Core45\\InPost\\InPostServiceProvider"
