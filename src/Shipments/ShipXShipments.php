@@ -476,8 +476,10 @@ final readonly class ShipXShipments
     }
 
     /**
-     * Cash to collect, grosze, or null. Only for an unpaid order whose payment method is one of
-     * coreshop-shipping.payment_rules.on_delivery_payment_ids, in PLN, within the D5 limit.
+     * Cash to collect, grosze, or null. Only for an unpaid order paid with the on-delivery
+     * method of this handler (coreshop-shipping.payment_rules.on_delivery_by_handler
+     * ['inpost_locker'], "pay at the locker"; never courier cash on delivery), in PLN, within
+     * the D5 limit. The same rule as ShipmentService::suggestedCashOnDelivery().
      *
      * @throws ShipmentOperationFailed
      */
@@ -489,11 +491,11 @@ final readonly class ShipXShipments
             return null;
         }
 
-        $onDeliveryIds = config('coreshop-shipping.payment_rules.on_delivery_payment_ids');
-        $onDeliveryIds = is_array($onDeliveryIds) ? array_map(intval(...), $onDeliveryIds) : [];
+        $byHandler = config('coreshop-shipping.payment_rules.on_delivery_by_handler');
+        $lockerPaymentId = is_array($byHandler) && is_numeric($byHandler[InPostLockerHandler::KEY] ?? null) ? (int) $byHandler[InPostLockerHandler::KEY] : null;
         $order = $request->order;
 
-        if ($order->paid || !in_array((int) $order->payment_method_id, $onDeliveryIds, true)) {
+        if ($order->paid || $lockerPaymentId === null || (int) $order->payment_method_id !== $lockerPaymentId) {
             throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.cod_not_on_delivery'));
         }
 

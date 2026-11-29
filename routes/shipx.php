@@ -11,6 +11,6 @@ use Illuminate\Support\Facades\Route;
 | Under /webhooks, a path the host's redirect rules reserve, so no stored redirect can shadow it.
 */
 Route::match(['GET', 'POST'], '/webhooks/inpost/shipx/{secret}', ShipXWebhookController::class)
-    ->where('secret', '[A-Za-z0-9_-]{1,200}')
+    ->where('secret', '[A-Za-z0-9_-]{16,200}')
     ->middleware('throttle:inpost-shipx-webhook')
     ->name('inpost.shipx.webhook');

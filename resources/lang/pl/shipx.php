@@ -52,11 +52,14 @@ return [
         'actions' => [
             'order' => 'Zamów odbiór kurierski',
             'refresh' => 'Odśwież odbiór',
+            'clear_pending' => 'Sprawdziłem w Managerze InPost',
+            'clear_pending_description' => 'InPost nie odpowiedział przy zamawianiu tego odbioru. Usuń blokadę tylko wtedy, gdy Manager InPost nie pokazuje zlecenia odbioru tej paczki; potem paczkę można zamówić ponownie.',
         ],
         'notifications' => [
             'ordered' => 'Zamówiono odbiór kurierski :id',
             'refreshed' => 'Odbiór odświeżony',
             'failed' => 'Zamówienie odbioru kurierskiego nie powiodło się',
+            'cleared' => 'Blokada odbioru usunięta: paczkę można zamówić ponownie',
         ],
         'errors' => [
             'count' => 'Zaznacz od 1 do :max paczek.',
@@ -64,7 +67,8 @@ return [
             'pickup_incomplete' => 'Adres odbioru w ustawieniach InPost jest niepełny: :fields.',
             'no_id' => 'InPost nie zwrócił identyfikatora zlecenia odbioru.',
             'none' => 'Ta przesyłka nie ma zlecenia odbioru kurierskiego.',
-            'outcome_unknown' => 'InPost nie odpowiedział, więc odbiór mógł zostać zamówiony. Sprawdź w Managerze InPost; paczki można zamówić ponownie po :minutes minutach.',
+            'outcome_unknown' => 'InPost nie odpowiedział, więc odbiór mógł zostać zamówiony. Sprawdź w Managerze InPost: jeśli nie ma tam zlecenia odbioru tych paczek, użyj przy każdej z nich „Sprawdziłem w Managerze InPost”, a potem zamów ponownie.',
+            'database' => 'Baza danych nie przyjęła zmiany (zajęta lub zablokowana). Sprawdź status odbioru paczek, zanim spróbujesz ponownie.',
             'forbidden' => 'Nie możesz zmieniać jednego z zaznaczonych zamówień.',
         ],
     ],

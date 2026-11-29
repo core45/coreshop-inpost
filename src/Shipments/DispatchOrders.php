@@ -32,11 +32,12 @@ final readonly class DispatchOrders
     /** Shipments per dispatch order, the same cap as bulk labels. */
     public const int MAX_SHIPMENTS = 100;
 
-    /** meta['dispatch_order']['status'] while the ShipX call runs or its answer was lost. */
+    /**
+     * meta['dispatch_order']['status'] while the ShipX call runs or after its answer was lost.
+     * It never expires on its own: InPost may have taken the order, so only an admin who
+     * checked the InPost Manager clears it (clearPending()).
+     */
     public const string PENDING = 'pending';
-
-    /** A pending claim older than this is treated as lost, so the pickup can be ordered again. */
-    public const int PENDING_EXPIRES_MINUTES = 10;
 
     public function __construct(
         private ShipXClient $client,
@@ -58,20 +59,37 @@ final readonly class DispatchOrders
     }
 
     /**
-     * Whether a pickup order for this shipment is being sent, or was sent and its answer lost,
-     * less than PENDING_EXPIRES_MINUTES ago.
+     * Whether a pickup order for this shipment is being sent, or was sent and its answer lost.
      */
     public static function isPending(Shipment $shipment): bool
     {
         $dispatchOrder = $shipment->meta['dispatch_order'] ?? null;
 
-        if (!is_array($dispatchOrder) || ($dispatchOrder['status'] ?? null) !== self::PENDING || isset($dispatchOrder['id'])) {
-            return false;
-        }
+        return is_array($dispatchOrder) && ($dispatchOrder['status'] ?? null) === self::PENDING && !isset($dispatchOrder['id']);
+    }
 
-        $requestedAt = is_string($dispatchOrder['requested_at'] ?? null) ? CarbonImmutable::make($dispatchOrder['requested_at']) : null;
+    /**
+     * Drops a pending claim whose answer was lost, after the admin checked in the InPost
+     * Manager that no pickup was ordered. A claim that got its dispatch order id meanwhile is
+     * kept.
+     */
+    public function clearPending(Shipment $shipment): void
+    {
+        DB::transaction(static function () use ($shipment): void {
+            $locked = Shipment::query()->whereKey($shipment->getKey())->lockForUpdate()->first();
 
-        return $requestedAt === null || $requestedAt->gt(CarbonImmutable::now()->subMinutes(self::PENDING_EXPIRES_MINUTES));
+            if (!$locked instanceof Shipment) {
+                return;
+            }
+
+            if (self::isPending($locked)) {
+                $meta = $locked->meta ?? [];
+                unset($meta['dispatch_order']);
+                $locked->forceFill(['meta' => $meta])->save();
+            }
+
+            $shipment->setRawAttributes($locked->getAttributes(), true);
+        });
     }
 
     /**
@@ -112,7 +130,7 @@ final readonly class DispatchOrders
         } catch (ShipXException $exception) {
             if (!$exception->isRejection()) {
                 // InPost may have taken the order: the claim stays, so nobody orders a second courier.
-                throw ShipmentOperationFailed::carrier(__('inpost::shipx.dispatch.errors.outcome_unknown', ['minutes' => self::PENDING_EXPIRES_MINUTES]));
+                throw ShipmentOperationFailed::carrier(__('inpost::shipx.dispatch.errors.outcome_unknown'));
             }
 
             $this->release($shipments);
@@ -191,7 +209,7 @@ final readonly class DispatchOrders
     private function claim(array $shipments): void
     {
         DB::transaction(function () use ($shipments): void {
-            foreach ($shipments as $shipment) {
+            foreach (self::inLockOrder($shipments) as $shipment) {
                 $locked = Shipment::query()->whereKey($shipment->getKey())->lockForUpdate()->first();
 
                 if (!$locked instanceof Shipment || !$this->isEligible($locked)) {
@@ -214,7 +232,7 @@ final readonly class DispatchOrders
     private function release(array $shipments): void
     {
         DB::transaction(static function () use ($shipments): void {
-            foreach ($shipments as $shipment) {
+            foreach (self::inLockOrder($shipments) as $shipment) {
                 $locked = Shipment::query()->whereKey($shipment->getKey())->lockForUpdate()->first();
 
                 if (!$locked instanceof Shipment) {
@@ -236,7 +254,7 @@ final readonly class DispatchOrders
     private function store(array $shipments, array $dispatchOrder): void
     {
         DB::transaction(static function () use ($shipments, $dispatchOrder): void {
-            foreach ($shipments as $shipment) {
+            foreach (self::inLockOrder($shipments) as $shipment) {
                 $locked = Shipment::query()->whereKey($shipment->getKey())->lockForUpdate()->firstOrFail();
                 $meta = $locked->meta ?? [];
                 $previous = is_array($meta['dispatch_order'] ?? null) ? $meta['dispatch_order'] : [];
@@ -245,5 +263,19 @@ final readonly class DispatchOrders
                 $shipment->setRawAttributes($locked->getAttributes(), true);
             }
         });
+    }
+
+    /**
+     * The shipments sorted by id: every transaction here locks rows in the same order, so two
+     * overlapping selections wait for each other instead of deadlocking.
+     *
+     * @param  list<Shipment>  $shipments
+     * @return list<Shipment>
+     */
+    private static function inLockOrder(array $shipments): array
+    {
+        usort($shipments, static fn (Shipment $a, Shipment $b): int => (int) $a->getKey() <=> (int) $b->getKey());
+
+        return $shipments;
     }
 }

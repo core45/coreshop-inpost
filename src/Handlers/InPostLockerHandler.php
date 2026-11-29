@@ -71,6 +71,12 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
     /** What the webhook route accepts as its secret path segment (routes/shipx.php). */
     public const string WEBHOOK_SECRET_PATTERN = '/^[A-Za-z0-9_-]{16,200}\z/';
 
+    /**
+     * TRUSTED_PROXIES values Laravel's TrustProxies treats as "trust any peer"; the same list
+     * as the host's GeoSuggestionServiceProvider::hasExplicitProxyRanges().
+     */
+    private const array TRUST_ANY_PEER = ['*', '**', 'REMOTE_ADDR', '0.0.0.0/0', '::/0'];
+
     /** 5 000 PLN in grosze; used when config('inpost.cod.max_amount') is unusable. */
     public const int DEFAULT_COD_MAX_AMOUNT = 500000;
 
@@ -710,7 +716,7 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
                 id: 'inpost.shipx_webhook_secret_invalid',
                 passed: false,
                 severity: DoctorSeverity::Error,
-                message: 'INPOST_SHIPX_WEBHOOK_SECRET must be 16 to 200 letters, digits, "-" or "_": the webhook route never matches any other value, so every ShipX call would be a 404 (and land in the 404 log with the secret in its URL).',
+                message: 'INPOST_SHIPX_WEBHOOK_SECRET must be 16 to 200 letters, digits, "-" or "_": the webhook refuses any other value, so it is off and every ShipX call answers 404.',
                 file: '.env',
                 anchor: 'INPOST_SHIPX_WEBHOOK_SECRET',
                 fix: "Use a hex value: php -r 'echo bin2hex(random_bytes(24));'",
@@ -728,23 +734,31 @@ final readonly class InPostLockerHandler implements CancelsShipments, CreatesShi
     }
 
     /**
-     * The webhook IP check trusts $request->ip(); with TRUSTED_PROXIES='*' any client can
-     * choose that address through X-Forwarded-For.
+     * The webhook IP check trusts $request->ip(). A TRUSTED_PROXIES entry that trusts any peer
+     * lets a client that reaches the server directly choose that address through
+     * X-Forwarded-For. An Error while the webhook is on (a secret is set), else a Warning.
      */
     private function trustedProxiesCheck(): ?DoctorCheck
     {
-        if (trim((string) config('trustedproxy.proxies', '')) !== '*') {
+        $proxies = config('trustedproxy.proxies');
+        $entries = is_array($proxies) ? $proxies : explode(',', is_string($proxies) ? $proxies : '');
+        $wildcards = array_values(array_intersect(array_map(static fn (mixed $entry): string => is_scalar($entry) ? trim((string) $entry) : '', $entries), self::TRUST_ANY_PEER));
+
+        if ($wildcards === []) {
             return null;
         }
+
+        $secret = config('inpost.shipx.webhook_secret');
+        $webhookOn = is_string($secret) && trim($secret) !== '';
 
         return new DoctorCheck(
             id: 'inpost.shipx_trusted_proxies_wildcard',
             passed: false,
-            severity: DoctorSeverity::Warning,
-            message: "TRUSTED_PROXIES is '*', so the client IP of the ShipX webhook can be forged through X-Forwarded-For and its IP allow-list protects nothing.",
+            severity: $webhookOn ? DoctorSeverity::Error : DoctorSeverity::Warning,
+            message: "TRUSTED_PROXIES contains '".$wildcards[0]."', which trusts any peer: a client that reaches the server directly can forge its IP through X-Forwarded-For, so the ShipX webhook's IP allow-list protects nothing.",
             file: '.env',
             anchor: 'TRUSTED_PROXIES',
-            fix: 'List the proxy or CDN addresses explicitly in TRUSTED_PROXIES.',
+            fix: 'List the proxy or CDN addresses explicitly in TRUSTED_PROXIES (comma-separated IPs or CIDR ranges).',
         );
     }
 }

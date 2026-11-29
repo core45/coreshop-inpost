@@ -19,9 +19,11 @@ use Symfony\Component\HttpFoundation\IpUtils;
  *
  * ShipX signs nothing, so the request proves nothing by itself:
  * 1. the secret path token must match INPOST_SHIPX_WEBHOOK_SECRET (hash_equals), else 404;
- *    an empty secret switches the webhook off (404 for everyone);
+ *    an empty secret, or one the route pattern could never match (16 to 200 letters, digits,
+ *    "-" or "_"), switches the webhook off (404 for everyone);
  * 2. the client IP ($request->ip(), as resolved by TrustProxies from an explicit
- *    TRUSTED_PROXIES list) must be inside INPOST_SHIPX_WEBHOOK_CIDR, else 403;
+ *    TRUSTED_PROXIES list; an IPv4-mapped IPv6 address counts as its IPv4 address) must be
+ *    inside INPOST_SHIPX_WEBHOOK_CIDR, else 403;
  * 3. the payload is only a trigger: its shipment id or tracking number selects one of our
  *    InPost shipments, which is then re-read from the ShipX API and applied through
  *    ShipmentService (idempotent per carrier event). Nothing from the payload is stored.
@@ -35,8 +37,9 @@ final class ShipXWebhookController
     public function __invoke(Request $request, string $secret, ShipmentService $shipments): JsonResponse
     {
         $expected = config('inpost.shipx.webhook_secret');
+        $expected = is_string($expected) ? trim($expected) : '';
 
-        if (!is_string($expected) || trim($expected) === '' || !hash_equals(trim($expected), $secret)) {
+        if (preg_match(InPostLockerHandler::WEBHOOK_SECRET_PATTERN, $expected) !== 1 || !hash_equals($expected, $secret)) {
             abort(404);
         }
 
@@ -65,6 +68,11 @@ final class ShipXWebhookController
     {
         if ($ip === null || $ip === '') {
             return false;
+        }
+
+        // "::ffff:91.216.25.17" (a dual-stack socket) is the IPv4 client 91.216.25.17.
+        if (str_starts_with(strtolower($ip), '::ffff:') && filter_var(substr($ip, 7), FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            $ip = substr($ip, 7);
         }
 
         $ranges = array_values(array_filter(array_map(trim(...), explode(',', (string) config('inpost.shipx.webhook_cidr', '91.216.25.0/24')))));

@@ -52,11 +52,14 @@ return [
         'actions' => [
             'order' => 'Order courier pickup',
             'refresh' => 'Refresh pickup',
+            'clear_pending' => 'I checked the InPost Manager',
+            'clear_pending_description' => 'InPost did not answer when this pickup was ordered. Clear the claim only if the InPost Manager shows no pickup order for this parcel; the parcel can then be ordered again.',
         ],
         'notifications' => [
             'ordered' => 'Courier pickup :id ordered',
             'refreshed' => 'Pickup refreshed',
             'failed' => 'The courier pickup did not work',
+            'cleared' => 'Pickup claim cleared: the parcel can be ordered again',
         ],
         'errors' => [
             'count' => 'Select between 1 and :max parcels.',
@@ -64,7 +67,8 @@ return [
             'pickup_incomplete' => 'The pickup address on the InPost settings page is incomplete: :fields.',
             'no_id' => 'InPost did not return a pickup order id.',
             'none' => 'This shipment has no courier pickup order.',
-            'outcome_unknown' => 'InPost did not answer, so the pickup may have been ordered. Check the InPost Manager; the parcels can be ordered again after :minutes minutes.',
+            'outcome_unknown' => 'InPost did not answer, so the pickup may have been ordered. Check the InPost Manager: if it has no pickup order for these parcels, use "I checked the InPost Manager" on each of them, then order again.',
+            'database' => 'The database did not accept the change (busy or locked). Check the pickup status of the parcels before trying again.',
             'forbidden' => 'You may not change one of the selected orders.',
         ],
     ],

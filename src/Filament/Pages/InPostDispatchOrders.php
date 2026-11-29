@@ -24,8 +24,11 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Courier pickups (D7 sending method 'dispatch_order'): confirmed InPost shipments, with a
@@ -116,6 +119,19 @@ final class InPostDispatchOrders extends Page implements HasTable
                     ->placeholder('-'),
             ])
             ->recordActions([
+                Action::make('clearPendingDispatchOrder')
+                    ->label(__('inpost::shipx.dispatch.actions.clear_pending'))
+                    ->icon(Heroicon::OutlinedCheckBadge)
+                    ->color('warning')
+                    ->requiresConfirmation()
+                    ->modalDescription(__('inpost::shipx.dispatch.actions.clear_pending_description'))
+                    ->visible(fn (Shipment $record): bool => DispatchOrders::isPending($record))
+                    ->authorize(fn (Shipment $record): bool => Gate::allows('update', $record))
+                    ->action(function (Shipment $record): void {
+                        app(DispatchOrders::class)->clearPending($record);
+
+                        Notification::make()->title(__('inpost::shipx.dispatch.notifications.cleared'))->success()->send();
+                    }),
                 Action::make('refreshDispatchOrder')
                     ->label(__('inpost::shipx.dispatch.actions.refresh'))
                     ->icon(Heroicon::OutlinedArrowPath)
@@ -155,6 +171,13 @@ final class InPostDispatchOrders extends Page implements HasTable
                             $id = app(ShipmentService::class)->handlerWith(InPostLockerHandler::KEY, OrdersPickups::class)->orderPickup($shipments);
                         } catch (ShipmentOperationFailed $exception) {
                             self::notifyFailure($exception->getMessage());
+
+                            return;
+                        } catch (DeadlockException|QueryException $exception) {
+                            // A lock timeout or deadlock while claiming or storing: the claim
+                            // may stand (the pickup may have been ordered), so say so.
+                            Log::warning('inpost: courier pickup stopped by a database error', ['exception' => $exception::class, 'message' => mb_substr($exception->getMessage(), 0, 300)]);
+                            self::notifyFailure(__('inpost::shipx.dispatch.errors.database'));
 
                             return;
                         }
