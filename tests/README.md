@@ -1,14 +1,16 @@
 # Tests for core45/coreshop-inpost
 
-The behaviour tests for this package live in the **host** suite, not here, following
-`coreshop-payments-core` and `coreshop-shipping-core`: `tests/Feature/Shipping/InPost/`
-(sync, schedule, handler, picker, install/uninstall, migration, provider) and
-`tests/Feature/Shipping/ImportPaczkomatPointsCommandTest.php` (the deprecated alias). Every
-InPost API call is faked with `Http::fake`.
+The behaviour tests live in this package (`tests/Feature`, helpers in `tests/Support`,
+namespace `Core45\InPost\Tests\`): sync, schedule, handler, picker, install/uninstall,
+migrations, provider, ShipX and Returns. Every InPost API call is faked with `Http::fake`.
 
-## Why not Testbench here
+They still run against the host application (Stoplast): the handler type-hints the host's
+`App\Models\Currency`, `inpost:install` writes the host's `shippings` rows and the tests use the
+host's models and factories. They are wired into the host `Feature` testsuite
+(`phpunit.xml`), `tests/Pest.php` and the root `autoload-dev`.
 
-The handler type-hints the host's `App\Models\Currency`, `inpost:install` writes the host's
-`shippings` rows and the tests use the host's `Shipping` factory. Running against the host
-tests the real schema. When the package is split into its own repository it will need a
-dev-dependency on the host application or a small kernel stub package.
+Run from the host:
+
+    php artisan test --compact packages/coreshop-inpost/tests
+
+A standalone (Testbench) run is a separate, later step.

@@ -135,7 +135,7 @@ code returns have a label, and whether ShipX tracking knows parcels created thro
 
 ## Tests
 
-See `tests/README.md`: the tests run in the host suite under `tests/Feature/Shipping/InPost/`.
+See `tests/README.md`: the tests live in `tests/Feature/` and run in the host suite.
 
 ## Shipments (ShipX)
 

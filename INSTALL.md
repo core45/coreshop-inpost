@@ -474,7 +474,7 @@ echo "exit=$?"
 php artisan test --compact --filter=InPost
 ```
 
-Expect: doctor ends with `N checks: N passed, N warnings, 0 errors. OK` and `exit=0`. Warnings are fine when they are the optional ones the owner chose to skip (`inpost.shipx_not_configured`, `inpost.shipx_webhook_secret_missing`, `inpost.returns_not_configured`, `inpost.shipx_sender_incomplete`). Tests: all green. The tests run in the host suite under `tests/Feature/Shipping/InPost/` on in-memory SQLite and never call InPost. If a test fails, fix the host code, not the test. Do not run the full suite; ask the owner to run it.
+Expect: doctor ends with `N checks: N passed, N warnings, 0 errors. OK` and `exit=0`. Warnings are fine when they are the optional ones the owner chose to skip (`inpost.shipx_not_configured`, `inpost.shipx_webhook_secret_missing`, `inpost.returns_not_configured`, `inpost.shipx_sender_incomplete`). Tests: all green. The tests live in the package under `packages/coreshop-inpost/tests/Feature/` and run in the host suite on in-memory SQLite and never call InPost. If a test fails, fix the host code, not the test. Do not run the full suite; ask the owner to run it.
 
 Report to the owner: the row you bound or created (id and name) and whether it is active; which of ShipX, webhook, queue, schedule, settings and Returns are done, skipped or waiting for the owner; the warnings that remain.
 
