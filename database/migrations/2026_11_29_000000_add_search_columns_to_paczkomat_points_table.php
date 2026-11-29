@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\Schema;
  * migration backfills existing rows the same way (PHP json_decode, no JSON SQL), so search
  * works right after deploy instead of after the next nightly sync.
  *
+ * No indexes on purpose: the picker matches city and street with a contains LIKE, which cannot
+ * use a B-tree index, so an index would only cost writes during the nightly sync.
+ *
  * Guarded with Schema::hasColumn so a re-run, or a shop that already has the columns, is safe.
  */
 return new class extends Migration
@@ -26,7 +29,7 @@ return new class extends Migration
         Schema::table('paczkomat_points', function (Blueprint $table): void {
             foreach (self::COLUMNS as $column) {
                 if (!Schema::hasColumn('paczkomat_points', $column)) {
-                    $table->string($column)->nullable()->index();
+                    $table->string($column)->nullable();
                 }
             }
         });
@@ -59,7 +62,6 @@ return new class extends Migration
         Schema::table('paczkomat_points', function (Blueprint $table): void {
             foreach (self::COLUMNS as $column) {
                 if (Schema::hasColumn('paczkomat_points', $column)) {
-                    $table->dropIndex([$column]);
                     $table->dropColumn($column);
                 }
             }

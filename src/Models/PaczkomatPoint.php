@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Core45\InPost\Models;
 
+use Carbon\CarbonInterface;
 use Core45\InPost\Database\Factories\PaczkomatPointFactory;
 use Core45\InPost\Points\PointAddress;
 use Illuminate\Database\Eloquent\Attributes\UseFactory;
@@ -26,9 +27,10 @@ use Illuminate\Database\Eloquent\Model;
  * @property array<string, mixed>|null $location
  * @property string|null $location_type
  * @property string|null $location_description
- * @property array<string, mixed>|null $address {line1, line2}
+ * @property array<string, mixed>|string|null $address {line1, line2}; a malformed API value may be a scalar
  * @property array<string, mixed>|null $address_details {city, province, post_code, street, building_number, flat_number}
  * @property list<string>|null $functions
+ * @property CarbonInterface|null $missing_since Set when a complete sync did not list the point; a second miss deactivates it
  * @property string|null $city Search column, filled from address_details.city
  * @property string|null $postcode Search column, filled from address_details.post_code
  * @property string|null $street Search column: address_details.street and building_number
@@ -71,6 +73,7 @@ class PaczkomatPoint extends Model
         'functions',
         'agency',
         'image_url',
+        'missing_since',
         'city',
         'postcode',
         'street',
@@ -87,6 +90,7 @@ class PaczkomatPoint extends Model
             'address' => 'array',
             'address_details' => 'array',
             'functions' => 'array',
+            'missing_since' => 'datetime',
         ];
     }
 
@@ -97,7 +101,7 @@ class PaczkomatPoint extends Model
      */
     public function addressLines(): array
     {
-        $address = $this->address ?? [];
+        $address = $this->address;
 
         return array_values(array_filter(
             [PointAddress::part($address, 'line1'), PointAddress::part($address, 'line2')],

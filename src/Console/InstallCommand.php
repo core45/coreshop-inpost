@@ -6,6 +6,7 @@ namespace Core45\InPost\Console;
 
 use App\Models\Shipping;
 use Astrotomic\Translatable\Locales;
+use Closure;
 use Core45\InPost\Handlers\InPostLockerHandler;
 use Core45\InPost\Models\PaczkomatPoint;
 use Illuminate\Console\Command;
@@ -23,6 +24,7 @@ final class InstallCommand extends Command
     protected $signature = 'inpost:install
         {--shipping-id= : Bind this existing shippings row to the InPost locker handler}
         {--create : Create a new, inactive shippings row for InPost lockers instead}
+        {--force : Bind --shipping-id even when another row already uses the InPost locker handler}
         {--dry-run : Show what would change and change nothing}';
 
     protected $description = 'Bind a shipping method to InPost lockers and run the first points sync';
@@ -55,28 +57,40 @@ final class InstallCommand extends Command
 
         $this->listShippingRows();
 
-        $bound = $this->bindRow($shippingId === null ? null : (int) $shippingId, $create, $dryRun);
+        // Validate first, sync second, bind last: a failed first sync leaves no live row bound
+        // to a handler that has no points to offer.
+        [$planned, $commit] = $this->planBinding($shippingId === null ? null : (int) $shippingId, $create, $dryRun, (bool) $this->option('force'));
 
-        if ($bound === self::FAILURE) {
+        if ($planned === self::FAILURE) {
             return self::FAILURE;
         }
 
         if ($this->firstSync($dryRun) === self::FAILURE) {
+            if ($commit instanceof Closure) {
+                $this->warn('The shippings row was left unbound because the first sync failed.');
+            }
+
             return self::FAILURE;
+        }
+
+        if ($commit instanceof Closure) {
+            $commit();
         }
 
         $this->printNextSteps();
 
-        return $bound;
+        return $planned;
     }
 
     private function schemaIsReady(): bool
     {
         $missing = [];
 
-        foreach (['shippings' => 'handler', 'paczkomat_points' => 'city'] as $table => $column) {
+        foreach (['shippings.handler', 'paczkomat_points.city', 'paczkomat_points.missing_since'] as $path) {
+            [$table, $column] = explode('.', $path);
+
             if (!Schema::hasColumn($table, $column)) {
-                $missing[] = "{$table}.{$column}";
+                $missing[] = $path;
             }
         }
 
@@ -105,24 +119,32 @@ final class InstallCommand extends Command
     }
 
     /**
-     * @return int self::SUCCESS when a row is (or would be) bound; self::FAILURE otherwise
+     * Checks the binding and returns what to do once the first sync worked.
+     *
+     * @return array{int, Closure|null} [exit code when it works out, the write to run after the first sync or null]
      */
-    private function bindRow(?int $shippingId, bool $create, bool $dryRun): int
+    private function planBinding(?int $shippingId, bool $create, bool $dryRun, bool $force): array
     {
         $boundIds = DB::table('shippings')->where('handler', InPostLockerHandler::KEY)->orderBy('id')->pluck('id')->all();
 
         if ($shippingId !== null) {
-            return $this->bindExisting($shippingId, $dryRun);
+            return $this->planExisting($shippingId, $boundIds, $dryRun, $force);
         }
 
         if ($boundIds !== []) {
-            $this->line('[already done] shippings row(s) '.implode(', ', $boundIds)." already use the '".InPostLockerHandler::KEY."' handler.");
+            $rows = implode(', ', $boundIds);
 
-            return self::SUCCESS;
+            $this->line("[already done] shippings row(s) {$rows} already use the '".InPostLockerHandler::KEY."' handler.");
+
+            if ($create) {
+                $this->line('Nothing was created: the row(s) above are the InPost locker method. Use --shipping-id=N --force to bind another row.');
+            }
+
+            return [self::SUCCESS, null];
         }
 
         if ($create) {
-            return $this->createRow($dryRun);
+            return $this->planCreate($dryRun);
         }
 
         $candidates = $this->candidateIds();
@@ -130,62 +152,75 @@ final class InstallCommand extends Command
 
         $this->warn("No shippings row is bound to '".InPostLockerHandler::KEY."'. {$hint} Choose one and run php artisan inpost:install --shipping-id=N, or create a new row with --create.");
 
-        return $dryRun ? self::SUCCESS : self::FAILURE;
+        return [$dryRun ? self::SUCCESS : self::FAILURE, null];
     }
 
-    private function bindExisting(int $shippingId, bool $dryRun): int
+    /**
+     * @param  array<mixed>  $boundIds
+     * @return array{int, Closure|null}
+     */
+    private function planExisting(int $shippingId, array $boundIds, bool $dryRun, bool $force): array
     {
         $row = DB::table('shippings')->where('id', $shippingId)->first(['id', 'handler']);
 
         if ($row === null) {
             $this->error("shippings row {$shippingId} does not exist. Pick an id from the table above.");
 
-            return self::FAILURE;
+            return [self::FAILURE, null];
         }
 
         if ($row->handler === InPostLockerHandler::KEY) {
             $this->line("[already done] shippings row {$shippingId} already uses the '".InPostLockerHandler::KEY."' handler.");
 
-            return self::SUCCESS;
+            return [self::SUCCESS, null];
         }
 
         if ($row->handler !== null) {
             $this->error("shippings row {$shippingId} is bound to the '{$row->handler}' handler. Unbind it with that package's uninstall command first, or pick another row.");
 
-            return self::FAILURE;
+            return [self::FAILURE, null];
+        }
+
+        if ($boundIds !== [] && !$force) {
+            $this->warn('shippings row(s) '.implode(', ', $boundIds)." already use the '".InPostLockerHandler::KEY."' handler. Binding row {$shippingId} too gives customers two locker methods; run again with --force if that is intended.");
+
+            return [self::FAILURE, null];
         }
 
         if ($dryRun) {
-            $this->line("[would] Bind shippings row {$shippingId} to the '".InPostLockerHandler::KEY."' handler.");
+            $this->line("[would] Bind shippings row {$shippingId} to the '".InPostLockerHandler::KEY."' handler after the first sync.");
 
-            return self::SUCCESS;
+            return [self::SUCCESS, null];
         }
 
-        DB::table('shippings')->where('id', $shippingId)->whereNull('handler')->update(['handler' => InPostLockerHandler::KEY]);
-        $this->info("[done] Bound shippings row {$shippingId} to the '".InPostLockerHandler::KEY."' handler.");
-
-        return self::SUCCESS;
+        return [self::SUCCESS, function () use ($shippingId): void {
+            DB::table('shippings')->where('id', $shippingId)->whereNull('handler')->update(['handler' => InPostLockerHandler::KEY]);
+            $this->info("[done] Bound shippings row {$shippingId} to the '".InPostLockerHandler::KEY."' handler.");
+        }];
     }
 
-    private function createRow(bool $dryRun): int
+    /**
+     * @return array{int, Closure|null}
+     */
+    private function planCreate(bool $dryRun): array
     {
         if ($dryRun) {
-            $this->line('[would] Create an inactive shippings row named "'.__('inpost::messages.install.default_name')."\" bound to '".InPostLockerHandler::KEY."'.");
+            $this->line('[would] Create an inactive shippings row named "'.__('inpost::messages.install.default_name')."\" bound to '".InPostLockerHandler::KEY."' after the first sync.");
 
-            return self::SUCCESS;
+            return [self::SUCCESS, null];
         }
 
-        $shipping = new Shipping(['active' => false, 'price' => 0, 'handler' => InPostLockerHandler::KEY]);
+        return [self::SUCCESS, function (): void {
+            $shipping = new Shipping(['active' => false, 'price' => 0, 'handler' => InPostLockerHandler::KEY]);
 
-        foreach (app(Locales::class)->all() as $locale) {
-            $shipping->translateOrNew($locale)->setAttribute('name', __('inpost::messages.install.default_name', [], $locale));
-        }
+            foreach (app(Locales::class)->all() as $locale) {
+                $shipping->translateOrNew($locale)->setAttribute('name', __('inpost::messages.install.default_name', [], $locale));
+            }
 
-        $shipping->save();
+            $shipping->save();
 
-        $this->info("[done] Created shippings row {$shipping->id} bound to '".InPostLockerHandler::KEY."'. It is inactive with price 0: set its price or zone rates in the admin panel, then activate it.");
-
-        return self::SUCCESS;
+            $this->info("[done] Created shippings row {$shipping->id} bound to '".InPostLockerHandler::KEY."'. It is inactive with price 0: set its price or zone rates in the admin panel, then activate it.");
+        }];
     }
 
     private function firstSync(bool $dryRun): int

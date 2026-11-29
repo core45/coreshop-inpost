@@ -31,9 +31,11 @@ final class PointsApiClient
     /**
      * The list is complete only when every page arrives with the same total_pages, every page
      * but the last is as full as page 1 (which shows the page size the API really uses), the
-     * last page is not empty, almost every item has a name, and, when the API reports a total
+     * last page is not empty, almost every item has a storable name (non-empty, valid UTF-8, at most 255 characters), and, when the API reports a total
      * count, almost all of it arrived. Anything else is a partial list that would mark real
      * points non-operating, so it is refused.
+     *
+     * Gives up after config('inpost.points.deadline_seconds', 1500) in total, below the schedule's overlap lock.
      *
      * @return array<string, array<string, mixed>> API items keyed by point name; empty when the API reports no pages
      *
@@ -41,11 +43,38 @@ final class PointsApiClient
      */
     public function fetchAll(): array
     {
+        $deadline = microtime(true) + max(1, (int) config('inpost.points.deadline_seconds', 1500));
+        $result = $this->fetchOnce($deadline);
+
+        // The API list shifts while it is paged (a point added or removed moves items across a
+        // page boundary), so a list shorter than the API's own count is fetched once more.
+        if ($result['reported'] !== null && count($result['points']) < $result['reported']) {
+            $result = $this->fetchOnce($deadline);
+        }
+
+        $reported = $result['reported'];
+
+        if ($reported !== null && count($result['points']) < $reported * self::MIN_COUNT_SHARE) {
+            throw PointsFetchFailed::incomplete(count($result['points'])." points arrived, the API reports {$reported}");
+        }
+
+        return $result['points'];
+    }
+
+    /**
+     * One pass over every page.
+     *
+     * @return array{points: array<string, array<string, mixed>>, reported: int|null}
+     *
+     * @throws PointsFetchFailed
+     */
+    private function fetchOnce(float $deadline): array
+    {
         $first = $this->fetchPage(1);
         $totalPages = $first['total_pages'];
 
         if ($totalPages < 1) {
-            return [];
+            return ['points' => [], 'reported' => null];
         }
 
         if ($totalPages > self::MAX_PAGES) {
@@ -58,6 +87,10 @@ final class PointsApiClient
         $malformed = 0;
 
         for ($page = 1; $page <= $totalPages; $page++) {
+            if (microtime(true) > $deadline) {
+                throw PointsFetchFailed::incomplete("the overall fetch deadline passed before page {$page} of {$totalPages}");
+            }
+
             $body = $page === 1 ? $first : $this->fetchPage($page);
             $items = $body['items'];
 
@@ -77,13 +110,7 @@ final class PointsApiClient
             throw PointsFetchFailed::incomplete("{$malformed} of {$received} items have no usable name");
         }
 
-        $reported = $first['count'];
-
-        if ($reported !== null && count($points) < $reported * self::MIN_COUNT_SHARE) {
-            throw PointsFetchFailed::incomplete(count($points)." points arrived, the API reports {$reported}");
-        }
-
-        return $points;
+        return ['points' => $points, 'reported' => $first['count']];
     }
 
     /**
@@ -98,7 +125,7 @@ final class PointsApiClient
         foreach ($items as $item) {
             $name = is_array($item) ? ($item['name'] ?? null) : null;
 
-            if (!is_array($item) || !is_string($name) || trim($name) === '') {
+            if (!is_array($item) || !is_string($name) || trim($name) === '' || mb_strlen(trim($name)) > PointsSynchronizer::MAX_NAME_LENGTH || !mb_check_encoding($name, 'UTF-8')) {
                 $skipped++;
 
                 continue;

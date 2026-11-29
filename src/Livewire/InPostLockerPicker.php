@@ -30,15 +30,20 @@ final class InPostLockerPicker extends Component
     /**
      * The searched columns, as literal SQL: plain columns, so the query is the same on MySQL
      * and SQLite. '!' escapes LIKE wildcards typed by the customer; ESCAPE works on both.
+     * Point code and postcode match as a prefix (they are typed from the start); city and
+     * street match anywhere in the text.
      *
-     * @var list<literal-string>
+     * @var array<literal-string, bool> condition => true when it is a prefix match
      */
     private const array SEARCH_CONDITIONS = [
-        "name LIKE ? ESCAPE '!'",
-        "city LIKE ? ESCAPE '!'",
-        "postcode LIKE ? ESCAPE '!'",
-        "street LIKE ? ESCAPE '!'",
+        "name LIKE ? ESCAPE '!'" => true,
+        "postcode LIKE ? ESCAPE '!'" => true,
+        "city LIKE ? ESCAPE '!'" => false,
+        "street LIKE ? ESCAPE '!'" => false,
     ];
+
+    /** Shorter searches match too many points to be useful, and only force a table scan. */
+    public const int MIN_SEARCH_LENGTH = 2;
 
     private const int MAX_SEARCH_LENGTH = 100;
 
@@ -140,12 +145,16 @@ final class InPostLockerPicker extends Component
             return $query;
         }
 
-        $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search).'%';
+        if (mb_strlen($search) < self::MIN_SEARCH_LENGTH) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search);
 
         // One nested group, so the OR branches cannot escape the operating() filter.
-        return $query->where(function (Builder $query) use ($pattern): void {
-            foreach (self::SEARCH_CONDITIONS as $condition) {
-                $query->orWhereRaw($condition, [$pattern]);
+        return $query->where(function (Builder $query) use ($escaped): void {
+            foreach (self::SEARCH_CONDITIONS as $condition => $isPrefix) {
+                $query->orWhereRaw($condition, [$isPrefix ? $escaped.'%' : '%'.$escaped.'%']);
             }
         });
     }

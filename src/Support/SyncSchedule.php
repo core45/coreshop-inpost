@@ -17,8 +17,8 @@ final class SyncSchedule
 
     public const string COMMAND = 'inpost:sync-points';
 
-    /** Minutes before a crashed run's overlap lock expires, so one crash never skips a whole day. */
-    public const int OVERLAP_LOCK_MINUTES = 60;
+    /** Minutes before a crashed run's overlap lock expires, so one crash never skips a whole day. Well above the fetch deadline (inpost.points.deadline_seconds, 25 minutes by default). */
+    public const int OVERLAP_LOCK_MINUTES = 180;
 
     public static function configuredIsValid(): bool
     {

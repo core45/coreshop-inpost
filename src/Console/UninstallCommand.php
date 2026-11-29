@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Core45\InPost\Console;
 
+use App\Models\Shipping;
+use App\Services\Checkout\ShippingRateResolver;
 use Core45\InPost\Handlers\InPostLockerHandler;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -47,10 +49,14 @@ final class UninstallCommand extends Command
             return self::SUCCESS;
         }
 
-        DB::table('shippings')
+        // Through the model, so updated_at and model events run, unlike a bulk query update.
+        Shipping::query()
             ->whereIn('id', $boundIds)
             ->where('handler', InPostLockerHandler::KEY)
-            ->update(['active' => false, 'handler' => null]);
+            ->get()
+            ->each(static fn (Shipping $shipping): bool => $shipping->update(['active' => false, 'handler' => null]));
+
+        app(ShippingRateResolver::class)->forgetCache();
 
         $this->info("[done] Deactivated shippings row(s) {$ids} and cleared their handler.");
         $this->line('Kept: the paczkomat_points table and all orders. Next: composer remove core45/coreshop-inpost if the package is no longer needed.');
