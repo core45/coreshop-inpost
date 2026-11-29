@@ -13,6 +13,8 @@ use Core45\InPost\Filament\InPostPlugin;
 use Core45\InPost\Handlers\InPostLockerHandler;
 use Core45\InPost\Listeners\PollNewShipXShipment;
 use Core45\InPost\Livewire\InPostLockerPicker;
+use Core45\InPost\Models\PaczkomatPoint;
+use Core45\InPost\Policies\PaczkomatPointPolicy;
 use Core45\InPost\ShipX\ShipXClient;
 use Core45\InPost\Support\SyncSchedule;
 use Core45\Shipping\Events\ShipmentCreated;
@@ -23,6 +25,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -60,6 +63,10 @@ final class InPostServiceProvider extends ServiceProvider
         ], 'inpost-config');
 
         Livewire::component(InPostLockerPicker::NAME, InPostLockerPicker::class);
+
+        // Explicit, not left to policy-name guessing: a host may replace the guesser
+        // (Gate::guessPolicyNamesUsing()), and the admin panel runs with strict authorization.
+        Gate::policy(PaczkomatPoint::class, PaczkomatPointPolicy::class);
 
         if ($this->app->runningInConsole()) {
             $this->commands([
