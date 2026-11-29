@@ -199,7 +199,7 @@ final readonly class ShipXShipments
             throw ShipmentOperationFailed::carrier($exception->adminMessage());
         }
 
-        return $this->shipmentState($shipment, $body);
+        return $this->shipmentState($shipment, $externalId, $body);
     }
 
     /**
@@ -359,9 +359,11 @@ final readonly class ShipXShipments
     }
 
     /**
+     * @param  string  $externalId  The ShipX id $body was read for: a rejection is recorded only
+     *                              while the row still points at it (not after a Retry).
      * @param  array<string, mixed>  $body
      */
-    private function shipmentState(Shipment $shipment, array $body): TrackingResult
+    private function shipmentState(Shipment $shipment, string $externalId, array $body): TrackingResult
     {
         $status = is_string($body['status'] ?? null) ? $body['status'] : null;
         $trackingNumber = is_scalar($body['tracking_number'] ?? null) && (string) $body['tracking_number'] !== '' ? (string) $body['tracking_number'] : null;
@@ -371,7 +373,7 @@ final readonly class ShipXShipments
         if ($failure !== null) {
             // The rejection arrives after the create call: shipping-core records it (Failed, with
             // the reason); the event below only adds it to the history.
-            app(ShipmentService::class)->markFailed($shipment, $failure);
+            app(ShipmentService::class)->markFailed($shipment, $failure, $externalId);
 
             return new TrackingResult([new TrackingEvent(self::OFFERS_UNAVAILABLE, $occurredAt, ShipmentStatus::Failed, ['source' => 'shipment'])], $trackingNumber);
         }
