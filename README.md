@@ -79,8 +79,10 @@ See `tests/README.md`: the tests run in the host suite under `tests/Feature/Ship
 
 With `INPOST_SHIPX_TOKEN` and `INPOST_SHIPX_ORGANIZATION_ID` set (and `INPOST_REGISTER_HANDLER` not
 `false`, so the package handler is the `inpost_locker` handler), `InPostLockerHandler` implements
-shipping-core's `CreatesShipments`, `ProvidesBulkLabels` (and `ProvidesLabels`), `TracksShipments`
-and `CancelsShipments` through the ShipX API. Without credentials every shipment feature stays off
+shipping-core's `CreatesShipments`, `ProvidesBulkLabels` (and `ProvidesLabels`), `TracksShipments`,
+`CancelsShipments` and `OrdersPickups` (dispatch orders) through the ShipX API. The polls and webhook
+re-reads are queued jobs: run a queue worker (`QUEUE_CONNECTION` other than `sync`, which
+`shipping:doctor` warns about). Without credentials every shipment feature stays off
 and `shipping:doctor` only warns.
 
 | Key | Env | Default | Purpose |
@@ -88,12 +90,12 @@ and `shipping:doctor` only warns.
 | `shipx.token` | `INPOST_SHIPX_TOKEN` | - | ShipX API token. `.env` only: never in `system_settings` or logs. |
 | `shipx.organization_id` | `INPOST_SHIPX_ORGANIZATION_ID` | - | Organization id. |
 | `shipx.sandbox` | `INPOST_SHIPX_SANDBOX` | `false` | `sandbox-api-shipx-pl.easypack24.net` instead of `api-shipx-pl.easypack24.net`. |
-| `shipx.webhook_secret` | `INPOST_SHIPX_WEBHOOK_SECRET` | - | Secret path token of the webhook URL; empty disables the webhook. |
+| `shipx.webhook_secret` | `INPOST_SHIPX_WEBHOOK_SECRET` | - | Secret path token of the webhook URL, 16 to 200 letters, digits, `-` or `_`; empty (or any other value) disables the webhook. |
 | `shipx.webhook_cidr` | `INPOST_SHIPX_WEBHOOK_CIDR` | `91.216.25.0/24` | Comma-separated source ranges of InPost webhooks. |
 | `shipx.label_format`, `shipx.label_type` | `INPOST_SHIPX_LABEL_FORMAT`, `INPOST_SHIPX_LABEL_TYPE` | `Pdf`, `normal` | Label defaults (`Pdf`/`Zpl`/`Epl`, `normal`/`A6`). |
 | `shipx.timeout`, `shipx.connect_timeout` | `INPOST_SHIPX_TIMEOUT`, `INPOST_SHIPX_CONNECT_TIMEOUT` | `20`, `5` | Seconds. |
 | `shipx.poll.max_attempts` | `INPOST_SHIPX_POLL_MAX_ATTEMPTS` | `20` | Attempts of the job that waits for `confirmed`. |
-| `shipx.refresh.*` | `INPOST_SHIPX_REFRESH_ENABLED`, `INPOST_SHIPX_REFRESH_CRON` | `true`, `15 */2 * * *` | Scheduled `inpost:refresh-shipments` (unfinished shipments younger than 45 days). |
+| `shipx.refresh.*` | `INPOST_SHIPX_REFRESH_ENABLED`, `INPOST_SHIPX_REFRESH_CRON` | `true`, `15 */2 * * *` | Scheduled `inpost:refresh-shipments` (unfinished shipments created or with an event in the last 45 days; it reports how many it skipped). |
 | `shipments.*` | - | see config | Defaults of the InPost settings page. |
 | `filament.panel_id`, `filament.navigation_group` | - | `admin`, `null` | Where the InPost pages appear. |
 
@@ -104,24 +106,34 @@ and `shipping:doctor` only warns.
 `inpost.cod_max_amount` (grosze), `inpost.cod_enabled`, `inpost.sender_*` and `inpost.pickup_*`
 (name, company, street, building_number, city, postcode, phone, email), and shipping-core's
 `shipping.order_status_sync` (D8). The COD answers of the handler read the settings first, then config.
+Only values that differ from the config default are stored; an emptied field, or one set back to its
+default, removes the row, so a later `.env` change still applies. The COD limit is required only while
+COD is on.
 
 **Lifecycle.** Create posts `inpost_locker_standard` with the order's receiver (name, email, a
 9-digit Polish phone), `parcels.template`, `custom_attributes.target_point`/`sending_method`/
-`dropoff_point`, optional insurance, and COD only for an unpaid order whose payment id is in
-`coreshop-shipping.payment_rules.on_delivery_payment_ids`, within the limit (insurance is raised to
-the COD amount). The call is idempotent per reference: a live ShipX shipment with the same reference
-is reused (skipping cancelled ones, ones with every offer unavailable and ids the shop already gave up on),
-so a Retry after a lost answer never creates a second parcel; if that lookup fails at all, nothing is posted.
+`dropoff_point`, optional insurance, and COD only for an unpaid order whose payment id is
+`coreshop-shipping.payment_rules.on_delivery_by_handler['inpost_locker']` (pay at the locker), within the
+limit (insurance is raised to the COD amount). The call is idempotent per reference (cut to 100
+characters once): a live ShipX shipment with the same reference is reused (skipping cancelled ones, ones
+with every offer unavailable and ids the shop already gave up on, including a retried row's
+`meta['previous_external_ids']`), so a Retry after a lost answer never creates a second parcel; if that
+lookup fails at all, nothing is posted. A hit whose target point, parcel size, COD or insurance differs
+is refused with an error naming it (cancel it in the InPost Manager, then Retry); nothing is posted.
 A 4xx on create is stored as Failed with InPost's message; a timeout or 5xx leaves the row claimed with
 "outcome unknown". Insurance is offered and sent in PLN only. The parcel size is the
 smallest A/B/C that fits the products (`width_mm`, `height_mm`, `depth_mm`, `unit_weight_g`) when the
-order travels as one parcel; otherwise the settings default. Over 25 kg is refused before any call.
-`PollShipXShipment` (queued, unique per shipment, 15 s doubling to 15 min) waits for `confirmed`
-(tracking number) or for every offer being unavailable (Failed, with the reasons in `error`).
+order travels as one parcel; otherwise the settings default. Over 25 kg is refused before any call (known only while the order travels as one parcel).
+`PollShipXShipment` (queued, unique per shipment, 15 s doubling to 15 min, not dispatched on the sync
+queue) waits for `confirmed` (tracking number) or for every offer being unavailable (Failed through
+`ShipmentService::markFailed()`, with the reasons in `error`). A tracking 404 reads the shipment
+endpoint instead only for a Confirmed parcel with no tracking history yet. A cancel answered 404 counts
+as cancelled.
 Labels exist from `confirmed` on; bulk labels take up to 100 shipments in one call. Cancel is offered
 only in `created`/`offers_prepared`. Courier pickups (`dispatch_order`) are ordered on the
-"InPost courier pickups" page; the shipments are claimed (pending) under row locks before the call, a lost
-answer keeps the claim for 10 minutes, and the InPost pickup number arrives later (Refresh pickup).
+"InPost courier pickups" page; the shipments are claimed (pending) under row locks, in id order, before the call. A lost
+answer keeps the claim until an admin checks the InPost Manager and uses "I checked the InPost Manager"
+(offered once the call has certainly ended); the InPost pickup number arrives later (Refresh pickup).
 
 **Status map** (`ShipXStatusMap`, from `GET /v1/statuses` on 2026-11-29): `created`/`offers_prepared`/
 `offer_selected` → Created, `confirmed` → Confirmed, transport statuses → InTransit, `ready_to_pickup*`
@@ -133,10 +145,13 @@ in `carrier_status` and leave the status unchanged.
 **Webhook.** `GET|POST /webhooks/inpost/shipx/{secret}`, outside the `web` group (no session, no CSRF),
 rate-limited (120/min per IP). Wrong or unset secret → 404 (`hash_equals`); client IP outside
 `webhook_cidr` → 403; GET → 200 for the InPost Manager's URL check. The payload is only a trigger: the
-shipment is looked up by its ShipX id (or tracking number) and re-read from the API, and the change goes
-through shipping-core's idempotent `applyTracking()`. Unknown shipments answer 200. The IP check uses
-`$request->ip()`, so behind a proxy or CDN `TRUSTED_PROXIES` must list the proxy addresses explicitly;
-with `'*'` anyone can choose their IP via `X-Forwarded-For` (`shipping:doctor` warns). Paste
+shipment is looked up by its ShipX id (or tracking number) and re-read from the API by a queued
+`RefreshShipXShipment` job (unique per shipment until it starts), and the change goes through
+shipping-core's idempotent `applyTracking()`. Unknown shipments, and any failure while handling the call,
+answer 200 (logged). The IP check uses `$request->ip()` (an IPv4-mapped IPv6 address counts as IPv4), so
+behind a proxy or CDN `TRUSTED_PROXIES` must list the proxy addresses explicitly; a trust-any-peer value
+(`*`, `**`, `REMOTE_ADDR`, `0.0.0.0/0`, `::/0`) lets a client choose its IP via `X-Forwarded-For`
+(`shipping:doctor`: an error while the webhook is on). The host keeps `/webhooks` 404s out of its 404 log. Paste
 `https://<shop>/webhooks/inpost/shipx/<INPOST_SHIPX_WEBHOOK_SECRET>` into the InPost Manager.
 
 **Privacy.** The receiver's name, email and phone are sent to InPost; the shop's privacy policy must name
@@ -146,5 +161,7 @@ InPost as a recipient. The ShipX answer is trimmed before it is stored (no recei
 **Not verified against the live API yet** (no sandbox token): the `reference` filter of
 `GET /v1/organizations/{org}/shipments`, the bulk label request shape (`POST .../shipments/labels` with
 `shipment_ids`), `parcels` as an object, decimal COD/insurance amounts, how an async rejection shows in
-`offers[].status = unavailable`, the webhook payload keys (`payload.shipment_id`, `payload.tracking_number`)
+`offers[].status = unavailable`, whether the reference lookup's list items carry `custom_attributes`,
+`parcels` (a list), `cod` and `insurance` for the match check (if not, every lost-answer retry is
+refused as "different data"), the webhook payload keys (`payload.shipment_id`, `payload.tracking_number`)
 and the dispatch order body.
