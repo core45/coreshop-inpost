@@ -5,15 +5,35 @@ declare(strict_types=1);
 namespace Core45\InPost\Handlers;
 
 use App\Models\Currency;
+use App\Models\Order;
+use Core45\InPost\Enums\ParcelTemplate;
+use Core45\InPost\Enums\SendingMethod;
 use Core45\InPost\Livewire\InPostLockerPicker;
 use Core45\InPost\Models\PaczkomatPoint;
 use Core45\InPost\Points\PointAddress;
 use Core45\InPost\Points\PointsSynchronizer;
+use Core45\InPost\Settings\InPostSettings;
+use Core45\InPost\Shipments\ParcelTemplateSelector;
+use Core45\InPost\Shipments\ShipXShipments;
+use Core45\InPost\ShipX\ShipXClient;
+use Core45\InPost\ShipX\ShipXException;
+use Core45\InPost\ShipX\ShipXStatusMap;
 use Core45\InPost\Support\SyncSchedule;
+use Core45\Shipping\Contracts\Capabilities\CancelsShipments;
+use Core45\Shipping\Contracts\Capabilities\CreatesShipments;
+use Core45\Shipping\Contracts\Capabilities\ProvidesBulkLabels;
+use Core45\Shipping\Contracts\Capabilities\TracksShipments;
 use Core45\Shipping\Contracts\ShippingHandler;
 use Core45\Shipping\DeliveryPoint;
 use Core45\Shipping\Doctor\DoctorCheck;
 use Core45\Shipping\Doctor\DoctorSeverity;
+use Core45\Shipping\Enums\ShipmentStatus;
+use Core45\Shipping\Models\Shipment;
+use Core45\Shipping\Shipments\Data\ShipmentCreationOptions;
+use Core45\Shipping\Shipments\Data\ShipmentLabel;
+use Core45\Shipping\Shipments\Data\ShipmentRequest;
+use Core45\Shipping\Shipments\Data\ShipmentResult;
+use Core45\Shipping\Shipments\Data\TrackingResult;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Livewire\Livewire;
@@ -24,12 +44,16 @@ use Throwable;
  * InPost parcel lockers (Paczkomaty), key 'inpost_locker'.
  *
  * Registered by InPostServiceProvider only when config('inpost.register_handler') is true.
+ *
+ * Shipment capabilities go through ShipX (create, labels single and bulk, tracking, cancel);
+ * they need INPOST_SHIPX_TOKEN and INPOST_SHIPX_ORGANIZATION_ID. Collaborators are resolved
+ * lazily from the container, so the handler stays constructible with no arguments.
  */
-final class InPostLockerHandler implements ShippingHandler
+final class InPostLockerHandler implements CancelsShipments, CreatesShipments, ProvidesBulkLabels, ShippingHandler, TracksShipments
 {
     public const string KEY = 'inpost_locker';
 
-    private const string CASH_ON_DELIVERY_CURRENCY = 'PLN';
+    public const string CASH_ON_DELIVERY_CURRENCY = 'PLN';
 
     /** 5 000 PLN in grosze; used when config('inpost.cod.max_amount') is unusable. */
     public const int DEFAULT_COD_MAX_AMOUNT = 500000;
@@ -114,9 +138,12 @@ final class InPostLockerHandler implements ShippingHandler
         return is_string($name) && $name !== '' ? $name : null;
     }
 
+    /**
+     * D5: the InPost settings page wins, then config('inpost.cod.enabled').
+     */
     public function supportsCashOnDelivery(): bool
     {
-        return (bool) config('inpost.cod.enabled', true);
+        return self::settings()->codEnabled();
     }
 
     /**
@@ -129,14 +156,111 @@ final class InPostLockerHandler implements ShippingHandler
             return null;
         }
 
+        return self::codLimit(self::settings());
+    }
+
+    /**
+     * The COD limit in grosze: the settings page value, else config('inpost.cod.max_amount'),
+     * else DEFAULT_COD_MAX_AMOUNT. An empty, non-numeric, zero or negative value never becomes
+     * "no usable limit".
+     */
+    public static function codLimit(InPostSettings $settings): int
+    {
+        $fromSettings = $settings->codMaxAmount();
+
+        if ($fromSettings !== null) {
+            return $fromSettings;
+        }
+
         $configured = config('inpost.cod.max_amount');
 
-        // An empty, non-numeric, zero or negative value must never become "no usable limit".
         if (!is_numeric($configured) || (int) $configured <= 0) {
             return self::DEFAULT_COD_MAX_AMOUNT;
         }
 
         return (int) $configured;
+    }
+
+    public function shipmentOptions(Order $order): ShipmentCreationOptions
+    {
+        $settings = self::settings();
+
+        return new ShipmentCreationOptions(
+            parcelTemplates: ParcelTemplate::options(),
+            defaultParcelTemplate: (app(ParcelTemplateSelector::class)->forOrder($order) ?? $settings->parcelTemplate())->value,
+            sendingMethods: SendingMethod::options(),
+            defaultSendingMethod: $settings->sendingMethod()->value,
+            supportsInsurance: true,
+            defaultInsuranceAmount: $settings->insuranceAmount(),
+        );
+    }
+
+    public function createShipment(ShipmentRequest $request): ShipmentResult
+    {
+        return self::shipX()->create($request);
+    }
+
+    /**
+     * ShipX has labels from 'confirmed' on.
+     */
+    public function hasLabel(Shipment $shipment): bool
+    {
+        return $shipment->external_id !== null
+            && !$shipment->is_return
+            && $shipment->status->isDispatched()
+            && ShipXClient::isConfigured();
+    }
+
+    public function shipmentLabel(Shipment $shipment): ShipmentLabel
+    {
+        return self::shipX()->label($shipment);
+    }
+
+    public function shipmentLabels(array $shipments): ShipmentLabel
+    {
+        return self::shipX()->labels($shipments);
+    }
+
+    public function track(Shipment $shipment): TrackingResult
+    {
+        return self::shipX()->track($shipment);
+    }
+
+    public function trackingUrl(Shipment $shipment): ?string
+    {
+        $number = $shipment->tracking_number;
+
+        if ($number === null || $number === '') {
+            return null;
+        }
+
+        return str_replace(':number', rawurlencode($number), (string) config('inpost.shipx.tracking_url', 'https://inpost.pl/sledzenie-przesylek?number=:number'));
+    }
+
+    /**
+     * ShipX accepts DELETE only while the shipment is 'created' or 'offers_prepared'.
+     */
+    public function canCancel(Shipment $shipment): bool
+    {
+        return $shipment->external_id !== null
+            && $shipment->status === ShipmentStatus::Created
+            && in_array($shipment->carrier_status ?? 'created', ShipXStatusMap::CANCELLABLE, true)
+            && ShipXClient::isConfigured();
+    }
+
+    public function cancel(Shipment $shipment): bool
+    {
+        return self::shipX()->cancel($shipment);
+    }
+
+    private static function settings(): InPostSettings
+    {
+        return app(InPostSettings::class);
+    }
+
+    private static function shipX(): ShipXShipments
+    {
+        return app(ShipXShipments::class);
     }
 
     /**
@@ -145,7 +269,7 @@ final class InPostLockerHandler implements ShippingHandler
     public function diagnose(): array
     {
         try {
-            return $this->collectChecks();
+            return [...$this->collectChecks(), ...$this->shipXChecks()];
         } catch (Throwable $exception) {
             return [new DoctorCheck(
                 id: 'inpost.diagnose_failed',
@@ -300,6 +424,155 @@ final class InPostLockerHandler implements ShippingHandler
             message: 'The Livewire component '.InPostLockerPicker::NAME.' is not registered, so checkout cannot show the locker picker.',
             anchor: InPostLockerPicker::NAME,
             fix: 'Make sure Core45\\InPost\\InPostServiceProvider is loaded (php artisan package:discover) and Livewire is installed.',
+        );
+    }
+
+    /**
+     * ShipX checks. Without credentials they only warn, so a clone without them passes; the
+     * API is called only when a token is set. The webhook URL is printed with a placeholder
+     * for its secret: doctor output (--json) may be handed to agents and hosted models.
+     *
+     * @return list<DoctorCheck>
+     */
+    private function shipXChecks(): array
+    {
+        $token = ShipXClient::token();
+        $organization = ShipXClient::organizationId();
+
+        if ($token === null && $organization === null) {
+            return [new DoctorCheck(
+                id: 'inpost.shipx_not_configured',
+                passed: false,
+                severity: DoctorSeverity::Warning,
+                message: 'ShipX is not configured (optional): shipments, labels and tracking are off until INPOST_SHIPX_TOKEN and INPOST_SHIPX_ORGANIZATION_ID are set.',
+                file: '.env',
+                anchor: 'INPOST_SHIPX_TOKEN',
+                fix: 'Paste the ShipX API token and organization id from the InPost Manager (Moje konto > API) into .env.',
+            )];
+        }
+
+        if ($token === null || $organization === null) {
+            return [new DoctorCheck(
+                id: 'inpost.shipx_credentials_incomplete',
+                passed: false,
+                severity: DoctorSeverity::Error,
+                message: 'Only one of INPOST_SHIPX_TOKEN and INPOST_SHIPX_ORGANIZATION_ID is set; ShipX needs both.',
+                file: '.env',
+                anchor: $token === null ? 'INPOST_SHIPX_TOKEN' : 'INPOST_SHIPX_ORGANIZATION_ID',
+                fix: 'Set both values from the InPost Manager (Moje konto > API), or remove both.',
+            )];
+        }
+
+        $settings = self::settings();
+
+        return array_values(array_filter([
+            $this->organizationCheck(),
+            $this->senderCheck($settings),
+            $this->pickupCheck($settings),
+            $this->webhookCheck(),
+            $this->trustedProxiesCheck(),
+        ]));
+    }
+
+    private function organizationCheck(): ?DoctorCheck
+    {
+        try {
+            app(ShipXClient::class)->organization();
+        } catch (ShipXException $exception) {
+            return new DoctorCheck(
+                id: 'inpost.shipx_organization',
+                passed: false,
+                severity: DoctorSeverity::Error,
+                message: 'GET /v1/organizations/{id} on '.ShipXClient::baseUrl().' failed: '.$exception->getMessage(),
+                file: '.env',
+                anchor: 'INPOST_SHIPX_ORGANIZATION_ID',
+                fix: 'Check the token, the organization id and INPOST_SHIPX_SANDBOX (a sandbox token only works with INPOST_SHIPX_SANDBOX=true).',
+            );
+        }
+
+        return null;
+    }
+
+    private function senderCheck(InPostSettings $settings): ?DoctorCheck
+    {
+        $missing = $settings->missingSenderFields();
+
+        if ($missing === []) {
+            return null;
+        }
+
+        return new DoctorCheck(
+            id: 'inpost.shipx_sender_incomplete',
+            passed: false,
+            severity: DoctorSeverity::Error,
+            message: 'The InPost sender data is incomplete; missing: '.implode(', ', $missing).'.',
+            anchor: InPostSettings::SENDER_PREFIX,
+            fix: 'Fill in the sender section on the InPost settings page in the admin panel.',
+        );
+    }
+
+    private function pickupCheck(InPostSettings $settings): ?DoctorCheck
+    {
+        $missing = $settings->missingPickupFields();
+
+        if ($settings->sendingMethod() !== SendingMethod::DispatchOrder || $missing === []) {
+            return null;
+        }
+
+        return new DoctorCheck(
+            id: 'inpost.shipx_pickup_incomplete',
+            passed: false,
+            severity: DoctorSeverity::Warning,
+            message: 'The default sending method is courier pickup, but the pickup address is incomplete; missing: '.implode(', ', $missing).'.',
+            anchor: InPostSettings::PICKUP_PREFIX,
+            fix: 'Fill in the pickup section on the InPost settings page.',
+        );
+    }
+
+    private function webhookCheck(): DoctorCheck
+    {
+        $secret = config('inpost.shipx.webhook_secret');
+
+        if (!is_string($secret) || trim($secret) === '') {
+            return new DoctorCheck(
+                id: 'inpost.shipx_webhook_secret_missing',
+                passed: false,
+                severity: DoctorSeverity::Warning,
+                message: 'INPOST_SHIPX_WEBHOOK_SECRET is empty, so the ShipX webhook is off; status changes arrive only through the scheduled refresh.',
+                file: '.env',
+                anchor: 'INPOST_SHIPX_WEBHOOK_SECRET',
+                fix: "Set INPOST_SHIPX_WEBHOOK_SECRET to a long random value (php -r 'echo bin2hex(random_bytes(24));') and paste the webhook URL into the InPost Manager.",
+            );
+        }
+
+        return new DoctorCheck(
+            id: 'inpost.shipx_webhook_url',
+            passed: true,
+            severity: DoctorSeverity::Warning,
+            message: 'Paste this webhook URL into the InPost Manager (Moje konto > API > Webhook), with the value of INPOST_SHIPX_WEBHOOK_SECRET in place of the placeholder: '
+                .url('/inpost/shipx/webhook').'/{INPOST_SHIPX_WEBHOOK_SECRET}',
+            anchor: 'INPOST_SHIPX_WEBHOOK_SECRET',
+        );
+    }
+
+    /**
+     * The webhook IP check trusts $request->ip(); with TRUSTED_PROXIES='*' any client can
+     * choose that address through X-Forwarded-For.
+     */
+    private function trustedProxiesCheck(): ?DoctorCheck
+    {
+        if (trim((string) config('trustedproxy.proxies', '')) !== '*') {
+            return null;
+        }
+
+        return new DoctorCheck(
+            id: 'inpost.shipx_trusted_proxies_wildcard',
+            passed: false,
+            severity: DoctorSeverity::Warning,
+            message: "TRUSTED_PROXIES is '*', so the client IP of the ShipX webhook can be forged through X-Forwarded-For and its IP allow-list protects nothing.",
+            file: '.env',
+            anchor: 'TRUSTED_PROXIES',
+            fix: 'List the proxy or CDN addresses explicitly in TRUSTED_PROXIES.',
         );
     }
 }

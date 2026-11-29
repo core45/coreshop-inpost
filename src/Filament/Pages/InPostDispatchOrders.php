@@ -1,0 +1,185 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Core45\InPost\Filament\Pages;
+
+use BackedEnum;
+use Core45\InPost\Handlers\InPostLockerHandler;
+use Core45\InPost\Shipments\DispatchOrders;
+use Core45\InPost\ShipX\ShipXClient;
+use Core45\Shipping\Enums\ShipmentStatus;
+use Core45\Shipping\Exceptions\ShipmentOperationFailed;
+use Core45\Shipping\Models\Shipment;
+use Filament\Actions\Action;
+use Filament\Actions\BulkAction;
+use Filament\Notifications\Notification;
+use Filament\Pages\Page;
+use Filament\Schemas\Components\EmbeddedTable;
+use Filament\Schemas\Schema;
+use Filament\Support\Icons\Heroicon;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Concerns\InteractsWithTable;
+use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Gate;
+
+/**
+ * Courier pickups (D7 sending method 'dispatch_order'): confirmed InPost shipments, with a
+ * bulk "Order courier pickup" action and a per-row refresh of the dispatch order.
+ *
+ * shipping-core has no capability interface for pickups, so this lives in the package rather
+ * than on the shared Shipments relation manager. Visible to staff who may view orders, while
+ * ShipX is configured; every action re-checks the update ability on each shipment's order.
+ */
+final class InPostDispatchOrders extends Page implements HasTable
+{
+    use InteractsWithTable;
+
+    protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTruck;
+
+    protected static ?string $slug = 'inpost-dispatch-orders';
+
+    protected static ?int $navigationSort = 111;
+
+    public static function canAccess(): bool
+    {
+        return ShipXClient::isConfigured() && Gate::allows('viewAny', Shipment::class);
+    }
+
+    public static function getNavigationGroup(): ?string
+    {
+        $group = config('inpost.filament.navigation_group');
+
+        return is_string($group) && $group !== '' ? $group : null;
+    }
+
+    public static function getNavigationLabel(): string
+    {
+        return __('inpost::shipx.dispatch.navigation_label');
+    }
+
+    public function getTitle(): string
+    {
+        return __('inpost::shipx.dispatch.title');
+    }
+
+    public function getSubheading(): string
+    {
+        return __('inpost::shipx.dispatch.subheading');
+    }
+
+    public function content(Schema $schema): Schema
+    {
+        return $schema->components([EmbeddedTable::make()]);
+    }
+
+    public function table(Table $table): Table
+    {
+        return $table
+            ->query(Shipment::query()
+                ->with('order')
+                ->where('handler', InPostLockerHandler::KEY)
+                ->where('is_return', false)
+                ->whereNotNull('external_id')
+                ->where('status', ShipmentStatus::Confirmed->value))
+            ->defaultSort('id', 'desc')
+            ->columns([
+                TextColumn::make('order.uuid')
+                    ->label(__('inpost::shipx.dispatch.columns.order'))
+                    ->searchable(),
+                TextColumn::make('tracking_number')
+                    ->label(__('inpost::shipx.dispatch.columns.tracking_number'))
+                    ->placeholder('-')
+                    ->searchable(),
+                TextColumn::make('target_point_code')
+                    ->label(__('inpost::shipx.dispatch.columns.target_point'))
+                    ->placeholder('-'),
+                TextColumn::make('sending_method')
+                    ->label(__('inpost::shipx.dispatch.columns.sending_method'))
+                    ->state(fn (Shipment $record): string => DispatchOrders::sendingMethod($record)?->label() ?? '-'),
+                TextColumn::make('dispatch_order')
+                    ->label(__('inpost::shipx.dispatch.columns.dispatch_order'))
+                    ->state(fn (Shipment $record): string => DispatchOrders::dispatchOrderId($record) ?? '-'),
+                TextColumn::make('dispatch_order_number')
+                    ->label(__('inpost::shipx.dispatch.columns.dispatch_order_number'))
+                    ->state(fn (Shipment $record): string => self::metaValue($record, 'external_id')),
+                TextColumn::make('dispatch_order_status')
+                    ->label(__('inpost::shipx.dispatch.columns.dispatch_order_status'))
+                    ->state(fn (Shipment $record): string => self::metaValue($record, 'status')),
+                TextColumn::make('confirmed_at')
+                    ->label(__('inpost::shipx.dispatch.columns.confirmed_at'))
+                    ->dateTime()
+                    ->placeholder('-'),
+            ])
+            ->recordActions([
+                Action::make('refreshDispatchOrder')
+                    ->label(__('inpost::shipx.dispatch.actions.refresh'))
+                    ->icon(Heroicon::OutlinedArrowPath)
+                    ->visible(fn (Shipment $record): bool => DispatchOrders::dispatchOrderId($record) !== null)
+                    ->authorize(fn (Shipment $record): bool => Gate::allows('update', $record))
+                    ->action(function (Shipment $record): void {
+                        try {
+                            app(DispatchOrders::class)->refresh($record);
+                        } catch (ShipmentOperationFailed $exception) {
+                            self::notifyFailure($exception->getMessage());
+
+                            return;
+                        }
+
+                        Notification::make()->title(__('inpost::shipx.dispatch.notifications.refreshed'))->success()->send();
+                    }),
+            ])
+            ->toolbarActions([
+                BulkAction::make('orderCourierPickup')
+                    ->label(__('inpost::shipx.dispatch.actions.order'))
+                    ->icon(Heroicon::OutlinedTruck)
+                    ->requiresConfirmation()
+                    ->authorize(fn (): bool => Gate::allows('viewAny', Shipment::class))
+                    ->action(function (Collection $records): void {
+                        $shipments = array_values($records->all());
+
+                        foreach ($shipments as $shipment) {
+                            if (!$shipment instanceof Shipment || Gate::denies('update', $shipment)) {
+                                self::notifyFailure(__('inpost::shipx.dispatch.errors.forbidden'));
+
+                                return;
+                            }
+                        }
+
+                        try {
+                            /** @var list<Shipment> $shipments */
+                            $id = app(DispatchOrders::class)->order($shipments);
+                        } catch (ShipmentOperationFailed $exception) {
+                            self::notifyFailure($exception->getMessage());
+
+                            return;
+                        }
+
+                        Notification::make()
+                            ->title(__('inpost::shipx.dispatch.notifications.ordered', ['id' => $id]))
+                            ->success()
+                            ->send();
+                    })
+                    ->deselectRecordsAfterCompletion(),
+            ]);
+    }
+
+    private static function metaValue(Shipment $record, string $key): string
+    {
+        $value = $record->meta['dispatch_order'][$key] ?? null;
+
+        return is_scalar($value) && (string) $value !== '' ? (string) $value : '-';
+    }
+
+    private static function notifyFailure(string $message): void
+    {
+        Notification::make()
+            ->title(__('inpost::shipx.dispatch.notifications.failed'))
+            ->body($message)
+            ->danger()
+            ->persistent()
+            ->send();
+    }
+}

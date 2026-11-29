@@ -1,0 +1,521 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Core45\InPost\Shipments;
+
+use App\Models\Order;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Core45\InPost\Enums\ParcelTemplate;
+use Core45\InPost\Enums\SendingMethod;
+use Core45\InPost\Handlers\InPostLockerHandler;
+use Core45\InPost\Settings\InPostSettings;
+use Core45\InPost\ShipX\ShipXClient;
+use Core45\InPost\ShipX\ShipXException;
+use Core45\InPost\ShipX\ShipXStatusMap;
+use Core45\Shipping\Enums\ShipmentStatus;
+use Core45\Shipping\Exceptions\ShipmentOperationFailed;
+use Core45\Shipping\Models\Shipment;
+use Core45\Shipping\Shipments\Data\ShipmentLabel;
+use Core45\Shipping\Shipments\Data\ShipmentRequest;
+use Core45\Shipping\Shipments\Data\ShipmentResult;
+use Core45\Shipping\Shipments\Data\TrackingEvent;
+use Core45\Shipping\Shipments\Data\TrackingResult;
+use Throwable;
+
+/**
+ * The ShipX side of InPostLockerHandler's shipment capabilities: builds the create payload,
+ * reads shipments and tracking back, fetches labels and cancels.
+ *
+ * Error contract with shipping-core: InPost's refusal (HTTP 4xx) becomes
+ * ShipmentOperationFailed::carrier() with InPost's message; a transport or server error on
+ * create is rethrown as is, because the parcel may exist (shipping-core then keeps the row
+ * active with "outcome unknown", and Retry looks the parcel up by reference first).
+ */
+final readonly class ShipXShipments
+{
+    public const string SERVICE = 'inpost_locker_standard';
+
+    /** Pseudo carrier status recorded when every ShipX offer is unavailable (the async rejection). */
+    public const string OFFERS_UNAVAILABLE = 'offers_unavailable';
+
+    public function __construct(
+        private ShipXClient $client,
+        private InPostSettings $settings,
+        private ParcelTemplateSelector $parcels,
+    ) {}
+
+    /**
+     * POST /v1/organizations/{org}/shipments, idempotent per reference: a live ShipX shipment
+     * with this reference (an earlier call whose answer was lost) is returned instead of a new one.
+     *
+     * @throws ShipmentOperationFailed when the shop data is incomplete or InPost refuses
+     * @throws ShipXException when ShipX cannot be reached or fails (outcome unknown)
+     */
+    public function create(ShipmentRequest $request): ShipmentResult
+    {
+        if (!ShipXClient::isConfigured()) {
+            throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.not_configured'));
+        }
+
+        $payload = $this->payload($request);
+        $existing = $this->existingShipment($request->reference);
+
+        if ($existing !== null) {
+            return $this->result($existing, $payload);
+        }
+
+        try {
+            $body = $this->client->createShipment($payload);
+        } catch (ShipXException $exception) {
+            if ($exception->isRejection()) {
+                throw ShipmentOperationFailed::carrier($exception->adminMessage());
+            }
+
+            throw $exception;
+        }
+
+        if (!is_scalar($body['id'] ?? null) || (string) $body['id'] === '') {
+            throw ShipXException::invalidBody('the created shipment has no id');
+        }
+
+        return $this->result($body, $payload);
+    }
+
+    /**
+     * The ShipX request body for one locker parcel.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws ShipmentOperationFailed
+     */
+    public function payload(ShipmentRequest $request): array
+    {
+        $order = $request->order;
+        $target = $request->targetPointCode ?? throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.missing_target_point'));
+        $method = SendingMethod::tryFrom((string) $request->sendingMethod) ?? $this->settings->sendingMethod();
+        $template = ParcelTemplate::tryFrom((string) $request->parcelTemplate) ?? $this->settings->parcelTemplate();
+
+        if ($request->line->isBulk()) {
+            $weight = $this->parcels->weightGrams($order);
+
+            if ($weight !== null && $weight > ParcelTemplate::MAX_WEIGHT_GRAMS) {
+                throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.too_heavy', [
+                    'weight' => number_format($weight / 1000, 2, ',', ' '),
+                    'max' => number_format(ParcelTemplate::MAX_WEIGHT_GRAMS / 1000, 0, ',', ' '),
+                ]));
+            }
+        }
+
+        $customAttributes = ['target_point' => $target, 'sending_method' => $method->value];
+        $dropoff = $this->settings->dropoffPoint();
+
+        if ($method->usesDropoffPoint() && $dropoff !== null) {
+            $customAttributes['dropoff_point'] = $dropoff;
+        }
+
+        if ($method === SendingMethod::Pop && $dropoff === null) {
+            throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.missing_dropoff_point'));
+        }
+
+        $payload = [
+            'receiver' => $this->receiver($order),
+            'parcels' => ['template' => $template->value],
+            'custom_attributes' => $customAttributes,
+            'service' => self::SERVICE,
+            'reference' => mb_substr($request->reference, 0, 100),
+        ];
+
+        $sender = $this->sender();
+
+        if ($sender !== null) {
+            $payload['sender'] = $sender;
+        }
+
+        $cod = $this->cashOnDelivery($request);
+        $insurance = max($request->insuranceAmount ?? 0, $cod ?? 0);
+
+        if ($cod !== null) {
+            $payload['cod'] = ['amount' => self::majorUnits($cod), 'currency' => InPostLockerHandler::CASH_ON_DELIVERY_CURRENCY];
+        }
+
+        if ($insurance > 0) {
+            $payload['insurance'] = ['amount' => self::majorUnits($insurance), 'currency' => $request->currency];
+        }
+
+        return $payload;
+    }
+
+    /**
+     * What ShipX says about the shipment now. Before a tracking number exists (or while it is
+     * still being created) that is GET /v1/shipments/{id}, recorded as one event only when the
+     * status changed, stamped with ShipX's updated_at, so a repeated call adds nothing. Later
+     * it is the tracking history (GET /v1/tracking/{number}) with InPost's own timestamps.
+     *
+     * @throws ShipmentOperationFailed
+     */
+    public function track(Shipment $shipment): TrackingResult
+    {
+        $externalId = $shipment->external_id ?? throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.no_external_id'));
+        $trackingNumber = $shipment->tracking_number;
+
+        if ($trackingNumber !== null && $trackingNumber !== '' && $shipment->status !== ShipmentStatus::Created) {
+            try {
+                return $this->trackingHistory($this->client->tracking($trackingNumber));
+            } catch (ShipXException $exception) {
+                if ($exception->httpStatus !== 404) {
+                    throw ShipmentOperationFailed::carrier($exception->adminMessage());
+                }
+            }
+        }
+
+        try {
+            $body = $this->client->shipment($externalId);
+        } catch (ShipXException $exception) {
+            throw ShipmentOperationFailed::carrier($exception->adminMessage());
+        }
+
+        return $this->shipmentState($shipment, $body);
+    }
+
+    /**
+     * Why ShipX could not take the parcel (every offer unavailable), or null.
+     *
+     * @param  array<string, mixed>  $body
+     */
+    public function failureReason(array $body): ?string
+    {
+        if (!in_array($body['status'] ?? null, ['created', 'offers_prepared'], true)) {
+            return null;
+        }
+
+        $offers = $body['offers'] ?? null;
+
+        if (!is_array($offers) || $offers === []) {
+            return null;
+        }
+
+        $reasons = [];
+
+        foreach ($offers as $offer) {
+            if (!is_array($offer) || ($offer['status'] ?? null) !== 'unavailable') {
+                return null;
+            }
+
+            $reasons[] = ShipXException::flatten(is_array($offer['unavailability_reasons'] ?? null) ? $offer['unavailability_reasons'] : []);
+        }
+
+        $reasons = array_values(array_unique(array_filter($reasons)));
+
+        return __('inpost::shipx.errors.offers_unavailable', ['reasons' => $reasons === [] ? '-' : implode('; ', $reasons)]);
+    }
+
+    /**
+     * @throws ShipmentOperationFailed
+     */
+    public function label(Shipment $shipment): ShipmentLabel
+    {
+        $format = $this->settings->labelFormat();
+
+        try {
+            $file = $this->client->label((string) $shipment->external_id, $format->value, $this->settings->labelType()->value);
+        } catch (ShipXException $exception) {
+            throw ShipmentOperationFailed::carrier($exception->adminMessage());
+        }
+
+        $name = preg_replace('/[^A-Za-z0-9_-]/', '', (string) ($shipment->tracking_number ?? $shipment->external_id)) ?: (string) $shipment->id;
+
+        return new ShipmentLabel($file->content, $file->contentType ?? $format->mimeType(), 'inpost-'.$name.'.'.$format->extension());
+    }
+
+    /**
+     * @param  non-empty-list<Shipment>  $shipments
+     *
+     * @throws ShipmentOperationFailed
+     */
+    public function labels(array $shipments): ShipmentLabel
+    {
+        $format = $this->settings->labelFormat();
+        $ids = array_map(static fn (Shipment $shipment): string => (string) $shipment->external_id, $shipments);
+
+        try {
+            $file = $this->client->labels($ids, $format->value, $this->settings->labelType()->value);
+        } catch (ShipXException $exception) {
+            throw ShipmentOperationFailed::carrier($exception->adminMessage());
+        }
+
+        $type = $file->contentType ?? $format->mimeType();
+        $extension = str_contains($type, 'zip') ? 'zip' : $format->extension();
+
+        return new ShipmentLabel($file->content, $type, 'inpost-labels-'.CarbonImmutable::now()->format('Ymd-His').'.'.$extension);
+    }
+
+    /**
+     * @return bool false when ShipX refuses (no longer cancellable)
+     *
+     * @throws ShipmentOperationFailed
+     */
+    public function cancel(Shipment $shipment): bool
+    {
+        try {
+            $this->client->cancelShipment((string) $shipment->external_id);
+        } catch (ShipXException $exception) {
+            if (in_array($exception->httpStatus, [400, 409, 422], true)) {
+                return false;
+            }
+
+            throw ShipmentOperationFailed::carrier($exception->adminMessage());
+        }
+
+        return true;
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     */
+    private function shipmentState(Shipment $shipment, array $body): TrackingResult
+    {
+        $status = is_string($body['status'] ?? null) ? $body['status'] : null;
+        $trackingNumber = is_scalar($body['tracking_number'] ?? null) && (string) $body['tracking_number'] !== '' ? (string) $body['tracking_number'] : null;
+        $occurredAt = self::time($body['updated_at'] ?? null) ?? self::time($body['created_at'] ?? null) ?? CarbonImmutable::now();
+        $failure = $this->failureReason($body);
+
+        if ($failure !== null) {
+            // shipping-core has no API for a carrier-side failure text; the error column is
+            // written here, the Failed transition comes from the event below.
+            Shipment::query()->whereKey($shipment->getKey())->update(['error' => mb_substr($failure, 0, 1000)]);
+
+            return new TrackingResult([new TrackingEvent(self::OFFERS_UNAVAILABLE, $occurredAt, ShipmentStatus::Failed, ['source' => 'shipment'])], $trackingNumber);
+        }
+
+        if ($status === null || $status === $shipment->carrier_status) {
+            return new TrackingResult([], $trackingNumber);
+        }
+
+        return new TrackingResult([new TrackingEvent($status, $occurredAt, ShipXStatusMap::toShipmentStatus($status), ['source' => 'shipment'])], $trackingNumber);
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     */
+    private function trackingHistory(array $body): TrackingResult
+    {
+        $events = [];
+        $details = is_array($body['tracking_details'] ?? null) ? $body['tracking_details'] : [];
+
+        foreach ($details as $detail) {
+            if (!is_array($detail) || !is_string($detail['status'] ?? null) || $detail['status'] === '') {
+                continue;
+            }
+
+            $at = self::time($detail['datetime'] ?? null);
+
+            if ($at === null) {
+                continue;
+            }
+
+            $events[] = new TrackingEvent($detail['status'], $at, ShipXStatusMap::toShipmentStatus($detail['status']), array_filter([
+                'source' => 'tracking',
+                'origin_status' => is_scalar($detail['origin_status'] ?? null) ? (string) $detail['origin_status'] : null,
+                'agency' => is_scalar($detail['agency'] ?? null) ? (string) $detail['agency'] : null,
+            ], static fn (?string $value): bool => $value !== null));
+        }
+
+        return new TrackingResult($events);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     *
+     * @throws ShipXException when the lookup cannot reach ShipX (outcome unknown)
+     */
+    private function existingShipment(string $reference): ?array
+    {
+        try {
+            $items = $this->client->shipmentsByReference($reference);
+        } catch (ShipXException $exception) {
+            if ($exception->isRejection()) {
+                return null;
+            }
+
+            throw $exception;
+        }
+
+        foreach ($items as $item) {
+            if (($item['reference'] ?? null) === $reference
+                && ($item['status'] ?? null) !== 'canceled'
+                && is_scalar($item['id'] ?? null)
+                && $this->failureReason($item) === null) {
+                /** @var array<string, mixed> $item */
+                return $item;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Only what the shop needs later goes into shipments.meta: the response echoes the
+     * receiver's personal data, which is not kept.
+     *
+     * @param  array<string, mixed>  $body
+     * @param  array<string, mixed>  $payload
+     */
+    private function result(array $body, array $payload): ShipmentResult
+    {
+        $status = is_string($body['status'] ?? null) ? $body['status'] : 'created';
+        $trackingNumber = is_scalar($body['tracking_number'] ?? null) && (string) $body['tracking_number'] !== '' ? (string) $body['tracking_number'] : null;
+        $attributes = is_array($payload['custom_attributes'] ?? null) ? $payload['custom_attributes'] : [];
+        $parcels = is_array($payload['parcels'] ?? null) ? $payload['parcels'] : [];
+
+        return new ShipmentResult(
+            externalId: (string) $body['id'],
+            status: ShipXStatusMap::toShipmentStatus($status) ?? ShipmentStatus::Created,
+            carrierStatus: $status,
+            trackingNumber: $trackingNumber,
+            raw: array_filter([
+                'id' => (string) $body['id'],
+                'status' => $status,
+                'service' => self::SERVICE,
+                'reference' => $payload['reference'] ?? null,
+                'sending_method' => $attributes['sending_method'] ?? null,
+                'target_point' => $attributes['target_point'] ?? null,
+                'dropoff_point' => $attributes['dropoff_point'] ?? null,
+                'parcel_template' => $parcels['template'] ?? null,
+            ], static fn (mixed $value): bool => $value !== null),
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     *
+     * @throws ShipmentOperationFailed
+     */
+    private function receiver(Order $order): array
+    {
+        $email = is_string($order->contact_email) && trim($order->contact_email) !== '' ? trim($order->contact_email) : null;
+        $email ??= $order->user instanceof User ? $order->user->email : null;
+
+        if ($email === null) {
+            throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.receiver_email'));
+        }
+
+        $phone = self::phone($order->phone) ?? throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.receiver_phone'));
+
+        $receiver = [
+            'first_name' => trim((string) $order->first_name),
+            'last_name' => trim((string) $order->family_name),
+            'email' => $email,
+            'phone' => $phone,
+        ];
+
+        if ($order->is_company && is_string($order->company_name) && trim($order->company_name) !== '') {
+            $receiver['company_name'] = trim($order->company_name);
+        }
+
+        return $receiver;
+    }
+
+    /**
+     * The settings page's sender, or null while it is incomplete (ShipX then uses the
+     * organization's own data; shipping:doctor fails until it is complete).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function sender(): ?array
+    {
+        if (!$this->settings->senderIsComplete()) {
+            return null;
+        }
+
+        $sender = $this->settings->sender();
+        $name = (string) $sender['name'];
+        $lastSpace = mb_strrpos($name, ' ');
+
+        return array_filter([
+            'name' => $sender['company'] ?? $name,
+            'company_name' => $sender['company'],
+            'first_name' => $lastSpace === false ? ($name !== '' ? $name : null) : mb_substr($name, 0, $lastSpace),
+            'last_name' => $lastSpace === false ? null : mb_substr($name, $lastSpace + 1),
+            'email' => $sender['email'],
+            'phone' => self::phone($sender['phone']),
+            'address' => [
+                'street' => $sender['street'],
+                'building_number' => $sender['building_number'],
+                'city' => $sender['city'],
+                'post_code' => $sender['postcode'],
+                'country_code' => 'PL',
+            ],
+        ], static fn (mixed $value): bool => $value !== null && $value !== '');
+    }
+
+    /**
+     * Cash to collect, grosze, or null. Only for an unpaid order whose payment method is one of
+     * coreshop-shipping.payment_rules.on_delivery_payment_ids, in PLN, within the D5 limit.
+     *
+     * @throws ShipmentOperationFailed
+     */
+    private function cashOnDelivery(ShipmentRequest $request): ?int
+    {
+        $amount = $request->codAmount;
+
+        if ($amount === null || $amount <= 0) {
+            return null;
+        }
+
+        $onDeliveryIds = config('coreshop-shipping.payment_rules.on_delivery_payment_ids');
+        $onDeliveryIds = is_array($onDeliveryIds) ? array_map(intval(...), $onDeliveryIds) : [];
+        $order = $request->order;
+
+        if ($order->paid || !in_array((int) $order->payment_method_id, $onDeliveryIds, true)) {
+            throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.cod_not_on_delivery'));
+        }
+
+        if (strtoupper($request->currency) !== InPostLockerHandler::CASH_ON_DELIVERY_CURRENCY
+            || !$this->settings->codEnabled()
+            || $amount > InPostLockerHandler::codLimit($this->settings)) {
+            throw ShipmentOperationFailed::cashOnDeliveryNotAllowed();
+        }
+
+        return $amount;
+    }
+
+    /**
+     * A Polish phone number as ShipX wants it: 9 digits, no prefix. Null when it is not one.
+     */
+    public static function phone(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+
+        $digits = preg_replace('/\D/', '', $value) ?? '';
+
+        if (strlen($digits) === 11 && str_starts_with($digits, '48')) {
+            $digits = substr($digits, 2);
+        } elseif (strlen($digits) === 13 && str_starts_with($digits, '0048')) {
+            $digits = substr($digits, 4);
+        }
+
+        return strlen($digits) === 9 ? $digits : null;
+    }
+
+    private static function majorUnits(int $minor): float
+    {
+        return round($minor / 100, 2);
+    }
+
+    private static function time(mixed $value): ?CarbonImmutable
+    {
+        if (!is_string($value) || trim($value) === '') {
+            return null;
+        }
+
+        try {
+            return CarbonImmutable::parse($value);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+}

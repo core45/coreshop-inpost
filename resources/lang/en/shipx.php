@@ -1,0 +1,70 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+
+    'sending_method' => [
+        'parcel_locker' => 'Drop off at a parcel locker',
+        'pop' => 'Hand in at an InPost point (POP)',
+        'dispatch_order' => 'Courier pickup',
+    ],
+
+    'parcel_template' => [
+        'small' => 'Size A (8 x 38 x 64 cm)',
+        'medium' => 'Size B (19 x 38 x 64 cm)',
+        'large' => 'Size C (41 x 38 x 64 cm)',
+    ],
+
+    'label_type' => [
+        'normal' => 'Normal (A4)',
+    ],
+
+    'errors' => [
+        'unreachable' => 'InPost could not be reached. Try again in a moment.',
+        'api' => 'InPost refused the request (HTTP :status, :code): :message Details: :details',
+        'not_configured' => 'InPost ShipX is not configured: set INPOST_SHIPX_TOKEN and INPOST_SHIPX_ORGANIZATION_ID in .env.',
+        'missing_target_point' => 'This order line has no parcel locker to deliver to.',
+        'too_heavy' => 'The parcel weighs :weight kg; an InPost locker takes at most :max kg.',
+        'missing_dropoff_point' => 'Sending at an InPost point needs a drop-off point code on the InPost settings page.',
+        'no_external_id' => 'This shipment has no InPost id yet.',
+        'offers_unavailable' => 'InPost could not accept the parcel: :reasons',
+        'receiver_email' => 'The order has no customer email, which InPost needs for a locker parcel.',
+        'receiver_phone' => 'The order has no valid Polish mobile number (9 digits), which InPost needs for a locker parcel.',
+        'cod_not_on_delivery' => 'Cash on delivery is only for unpaid orders paid on delivery.',
+    ],
+
+    'dispatch' => [
+        'navigation_label' => 'InPost courier pickups',
+        'title' => 'InPost courier pickups',
+        'subheading' => 'Confirmed InPost parcels. Select parcels sent by courier pickup and order a courier.',
+        'columns' => [
+            'order' => 'Order',
+            'tracking_number' => 'Tracking number',
+            'target_point' => 'Parcel locker',
+            'sending_method' => 'Sending method',
+            'dispatch_order' => 'Pickup order id',
+            'dispatch_order_number' => 'InPost pickup number',
+            'dispatch_order_status' => 'Pickup status',
+            'confirmed_at' => 'Confirmed',
+        ],
+        'actions' => [
+            'order' => 'Order courier pickup',
+            'refresh' => 'Refresh pickup',
+        ],
+        'notifications' => [
+            'ordered' => 'Courier pickup :id ordered',
+            'refreshed' => 'Pickup refreshed',
+            'failed' => 'The courier pickup did not work',
+        ],
+        'errors' => [
+            'count' => 'Select between 1 and :max parcels.',
+            'not_eligible' => 'Shipment :id cannot be picked up: it must be confirmed, sent by courier pickup and not ordered yet.',
+            'pickup_incomplete' => 'The pickup address on the InPost settings page is incomplete: :fields.',
+            'no_id' => 'InPost did not return a pickup order id.',
+            'none' => 'This shipment has no courier pickup order.',
+            'forbidden' => 'You may not change one of the selected orders.',
+        ],
+    ],
+
+];

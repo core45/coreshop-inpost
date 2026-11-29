@@ -1,0 +1,94 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Core45\InPost\Http\Controllers;
+
+use Core45\InPost\Handlers\InPostLockerHandler;
+use Core45\Shipping\Exceptions\ShipmentOperationFailed;
+use Core45\Shipping\Models\Shipment;
+use Core45\Shipping\Shipments\ShipmentService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Symfony\Component\HttpFoundation\IpUtils;
+
+/**
+ * ShipX webhook: POST /inpost/shipx/webhook/{secret}, plus GET on the same path answering 200
+ * (the InPost Manager checks the URL before saving it).
+ *
+ * ShipX signs nothing, so the request proves nothing by itself:
+ * 1. the secret path token must match INPOST_SHIPX_WEBHOOK_SECRET (hash_equals), else 404;
+ *    an empty secret switches the webhook off (404 for everyone);
+ * 2. the client IP ($request->ip(), as resolved by TrustProxies from an explicit
+ *    TRUSTED_PROXIES list) must be inside INPOST_SHIPX_WEBHOOK_CIDR, else 403;
+ * 3. the payload is only a trigger: its shipment id or tracking number selects one of our
+ *    InPost shipments, which is then re-read from the ShipX API and applied through
+ *    ShipmentService (idempotent per carrier event). Nothing from the payload is stored.
+ *
+ * An unknown shipment, or a ShipX error during the re-read, still answers 200: the scheduled
+ * refresh picks the change up, and a non-2xx only makes InPost retry the same trigger.
+ * Rate-limited by the route (throttle:inpost-shipx-webhook).
+ */
+final class ShipXWebhookController
+{
+    public function __invoke(Request $request, string $secret, ShipmentService $shipments): JsonResponse
+    {
+        $expected = config('inpost.shipx.webhook_secret');
+
+        if (!is_string($expected) || trim($expected) === '' || !hash_equals(trim($expected), $secret)) {
+            abort(404);
+        }
+
+        if (!self::allowedIp($request->ip())) {
+            abort(403);
+        }
+
+        if ($request->isMethod('GET')) {
+            return new JsonResponse(['status' => 'ok']);
+        }
+
+        $shipment = $this->shipmentFor($request);
+
+        if ($shipment instanceof Shipment && !$shipment->status->isFinal()) {
+            try {
+                $shipments->refresh($shipment);
+            } catch (ShipmentOperationFailed $exception) {
+                Log::warning('inpost: ShipX webhook re-fetch failed', ['shipment_id' => $shipment->id, 'message' => mb_substr($exception->getMessage(), 0, 300)]);
+            }
+        }
+
+        return new JsonResponse(['status' => 'ok']);
+    }
+
+    public static function allowedIp(?string $ip): bool
+    {
+        if ($ip === null || $ip === '') {
+            return false;
+        }
+
+        $ranges = array_values(array_filter(array_map(trim(...), explode(',', (string) config('inpost.shipx.webhook_cidr', '91.216.25.0/24')))));
+
+        return $ranges !== [] && IpUtils::checkIp($ip, $ranges);
+    }
+
+    private function shipmentFor(Request $request): ?Shipment
+    {
+        $payload = $request->input('payload');
+        $payload = is_array($payload) ? $payload : [];
+        $id = $payload['shipment_id'] ?? $payload['id'] ?? null;
+        $trackingNumber = $payload['tracking_number'] ?? null;
+
+        $query = Shipment::query()->where('handler', InPostLockerHandler::KEY)->where('is_return', false);
+
+        if (is_scalar($id) && preg_match('/^\d{1,20}\z/', (string) $id) === 1) {
+            return (clone $query)->where('external_id', (string) $id)->latest('id')->first();
+        }
+
+        if (is_string($trackingNumber) && preg_match('/^[A-Za-z0-9]{1,100}\z/', $trackingNumber) === 1) {
+            return (clone $query)->where('tracking_number', $trackingNumber)->latest('id')->first();
+        }
+
+        return null;
+    }
+}
