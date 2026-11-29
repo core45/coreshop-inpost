@@ -184,14 +184,16 @@ final class InPostLockerHandler implements CancelsShipments, CreatesShipments, P
     public function shipmentOptions(Order $order): ShipmentCreationOptions
     {
         $settings = self::settings();
+        $inPln = strtoupper((string) ($order->currency_code ?? config('money.defaultCurrency', 'PLN'))) === self::CASH_ON_DELIVERY_CURRENCY;
 
         return new ShipmentCreationOptions(
             parcelTemplates: ParcelTemplate::options(),
             defaultParcelTemplate: (app(ParcelTemplateSelector::class)->forOrder($order) ?? $settings->parcelTemplate())->value,
             sendingMethods: SendingMethod::options(),
             defaultSendingMethod: $settings->sendingMethod()->value,
-            supportsInsurance: true,
-            defaultInsuranceAmount: $settings->insuranceAmount(),
+            // InPost insures in PLN; the settings value is in grosze.
+            supportsInsurance: $inPln,
+            defaultInsuranceAmount: $inPln ? $settings->insuranceAmount() : null,
         );
     }
 

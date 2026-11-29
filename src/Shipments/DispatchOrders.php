@@ -32,6 +32,12 @@ final readonly class DispatchOrders
     /** Shipments per dispatch order, the same cap as bulk labels. */
     public const int MAX_SHIPMENTS = 100;
 
+    /** meta['dispatch_order']['status'] while the ShipX call runs or its answer was lost. */
+    public const string PENDING = 'pending';
+
+    /** A pending claim older than this is treated as lost, so the pickup can be ordered again. */
+    public const int PENDING_EXPIRES_MINUTES = 10;
+
     public function __construct(
         private ShipXClient $client,
         private InPostSettings $settings,
@@ -47,7 +53,25 @@ final readonly class DispatchOrders
             && $shipment->external_id !== null
             && $shipment->status === ShipmentStatus::Confirmed
             && self::sendingMethod($shipment) === SendingMethod::DispatchOrder
-            && self::dispatchOrderId($shipment) === null;
+            && self::dispatchOrderId($shipment) === null
+            && !self::isPending($shipment);
+    }
+
+    /**
+     * Whether a pickup order for this shipment is being sent, or was sent and its answer lost,
+     * less than PENDING_EXPIRES_MINUTES ago.
+     */
+    public static function isPending(Shipment $shipment): bool
+    {
+        $dispatchOrder = $shipment->meta['dispatch_order'] ?? null;
+
+        if (!is_array($dispatchOrder) || ($dispatchOrder['status'] ?? null) !== self::PENDING || isset($dispatchOrder['id'])) {
+            return false;
+        }
+
+        $requestedAt = is_string($dispatchOrder['requested_at'] ?? null) ? CarbonImmutable::make($dispatchOrder['requested_at']) : null;
+
+        return $requestedAt === null || $requestedAt->gt(CarbonImmutable::now()->subMinutes(self::PENDING_EXPIRES_MINUTES));
     }
 
     /**
@@ -62,18 +86,13 @@ final readonly class DispatchOrders
             throw ShipmentOperationFailed::carrier(__('inpost::shipx.dispatch.errors.count', ['max' => self::MAX_SHIPMENTS]));
         }
 
-        foreach ($shipments as $shipment) {
-            if (!$this->isEligible($shipment)) {
-                throw ShipmentOperationFailed::carrier(__('inpost::shipx.dispatch.errors.not_eligible', ['id' => $shipment->id]));
-            }
-        }
-
         $missing = $this->settings->missingPickupFields();
 
         if ($missing !== []) {
             throw ShipmentOperationFailed::carrier(__('inpost::shipx.dispatch.errors.pickup_incomplete', ['fields' => implode(', ', $missing)]));
         }
 
+        $this->claim($shipments);
         $pickup = $this->settings->pickup();
 
         try {
@@ -91,6 +110,13 @@ final readonly class DispatchOrders
                 ],
             ], static fn (mixed $value): bool => $value !== null));
         } catch (ShipXException $exception) {
+            if (!$exception->isRejection()) {
+                // InPost may have taken the order: the claim stays, so nobody orders a second courier.
+                throw ShipmentOperationFailed::carrier(__('inpost::shipx.dispatch.errors.outcome_unknown', ['minutes' => self::PENDING_EXPIRES_MINUTES]));
+            }
+
+            $this->release($shipments);
+
             throw ShipmentOperationFailed::carrier($exception->adminMessage());
         }
 
@@ -152,6 +178,55 @@ final readonly class DispatchOrders
         $value = $meta['carrier_response']['sending_method'] ?? $meta['options']['sending_method'] ?? null;
 
         return is_string($value) ? SendingMethod::tryFrom($value) : null;
+    }
+
+    /**
+     * Marks the shipments pending under row locks, after checking them again on the locked
+     * rows, so a double submit or a second admin cannot order a second courier.
+     *
+     * @param  list<Shipment>  $shipments
+     *
+     * @throws ShipmentOperationFailed
+     */
+    private function claim(array $shipments): void
+    {
+        DB::transaction(function () use ($shipments): void {
+            foreach ($shipments as $shipment) {
+                $locked = Shipment::query()->whereKey($shipment->getKey())->lockForUpdate()->first();
+
+                if (!$locked instanceof Shipment || !$this->isEligible($locked)) {
+                    throw ShipmentOperationFailed::carrier(__('inpost::shipx.dispatch.errors.not_eligible', ['id' => $shipment->id]));
+                }
+
+                $meta = $locked->meta ?? [];
+                $meta['dispatch_order'] = ['status' => self::PENDING, 'requested_at' => CarbonImmutable::now()->toIso8601String()];
+                $locked->forceFill(['meta' => $meta])->save();
+                $shipment->setRawAttributes($locked->getAttributes(), true);
+            }
+        });
+    }
+
+    /**
+     * Drops the pending claim after InPost refused the order.
+     *
+     * @param  list<Shipment>  $shipments
+     */
+    private function release(array $shipments): void
+    {
+        DB::transaction(static function () use ($shipments): void {
+            foreach ($shipments as $shipment) {
+                $locked = Shipment::query()->whereKey($shipment->getKey())->lockForUpdate()->first();
+
+                if (!$locked instanceof Shipment) {
+                    continue;
+                }
+
+                $meta = $locked->meta ?? [];
+                unset($meta['dispatch_order']);
+                $locked->forceFill(['meta' => $meta])->save();
+                $shipment->setRawAttributes($locked->getAttributes(), true);
+            }
+        });
     }
 
     /**

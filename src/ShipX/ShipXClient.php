@@ -61,7 +61,7 @@ final class ShipXClient
     }
 
     /**
-     * Shipments of the organization with this reference, newest first.
+     * Shipments of the organization with this reference.
      *
      * @return list<array<string, mixed>>
      *
@@ -69,7 +69,7 @@ final class ShipXClient
      */
     public function shipmentsByReference(string $reference): array
     {
-        $body = $this->json($this->send('get', $this->organizationPath('shipments'), ['reference' => $reference, 'sort_by' => 'created_at', 'sort_order' => 'desc']));
+        $body = $this->json($this->send('get', $this->organizationPath('shipments'), ['reference' => $reference]));
         $items = $body['items'] ?? [];
 
         return is_array($items) ? array_values(array_filter($items, is_array(...))) : [];

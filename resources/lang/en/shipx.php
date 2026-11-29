@@ -31,6 +31,7 @@ return [
         'offers_unavailable' => 'InPost could not accept the parcel: :reasons',
         'receiver_email' => 'The order has no customer email, which InPost needs for a locker parcel.',
         'receiver_phone' => 'The order has no valid Polish mobile number (9 digits), which InPost needs for a locker parcel.',
+        'insurance_currency' => 'InPost insures parcels in PLN only; leave the insurance empty for orders in another currency.',
         'cod_not_on_delivery' => 'Cash on delivery is only for unpaid orders paid on delivery.',
     ],
 
@@ -63,6 +64,7 @@ return [
             'pickup_incomplete' => 'The pickup address on the InPost settings page is incomplete: :fields.',
             'no_id' => 'InPost did not return a pickup order id.',
             'none' => 'This shipment has no courier pickup order.',
+            'outcome_unknown' => 'InPost did not answer, so the pickup may have been ordered. Check the InPost Manager; the parcels can be ordered again after :minutes minutes.',
             'forbidden' => 'You may not change one of the selected orders.',
         ],
     ],

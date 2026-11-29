@@ -49,6 +49,8 @@ final readonly class ShipXShipments
     /**
      * POST /v1/organizations/{org}/shipments, idempotent per reference: a live ShipX shipment
      * with this reference (an earlier call whose answer was lost) is returned instead of a new one.
+     * Cancelled ones, ones whose offers are all unavailable, and the rejected shipment a Failed
+     * row is retried from are skipped.
      *
      * @throws ShipmentOperationFailed when the shop data is incomplete or InPost refuses
      * @throws ShipXException when ShipX cannot be reached or fails (outcome unknown)
@@ -60,7 +62,7 @@ final readonly class ShipXShipments
         }
 
         $payload = $this->payload($request);
-        $existing = $this->existingShipment($request->reference);
+        $existing = $this->existingShipment($request->reference, $this->deadShipmentIds($request));
 
         if ($existing !== null) {
             return $this->result($existing, $payload);
@@ -141,7 +143,12 @@ final readonly class ShipXShipments
         }
 
         if ($insurance > 0) {
-            $payload['insurance'] = ['amount' => self::majorUnits($insurance), 'currency' => $request->currency];
+            // InPost insures in PLN only; the amounts are minor units of the order currency.
+            if (strtoupper($request->currency) !== InPostLockerHandler::CASH_ON_DELIVERY_CURRENCY) {
+                throw ShipmentOperationFailed::carrier(__('inpost::shipx.errors.insurance_currency'));
+            }
+
+            $payload['insurance'] = ['amount' => self::majorUnits($insurance), 'currency' => InPostLockerHandler::CASH_ON_DELIVERY_CURRENCY];
         }
 
         return $payload;
@@ -326,26 +333,23 @@ final readonly class ShipXShipments
     }
 
     /**
+     * @param  list<string>  $deadIds  ShipX ids this shop already gave up on
      * @return array<string, mixed>|null
      *
-     * @throws ShipXException when the lookup cannot reach ShipX (outcome unknown)
+     * @throws ShipXException when the lookup fails (outcome unknown)
      */
-    private function existingShipment(string $reference): ?array
+    private function existingShipment(string $reference, array $deadIds): ?array
     {
-        try {
-            $items = $this->client->shipmentsByReference($reference);
-        } catch (ShipXException $exception) {
-            if ($exception->isRejection()) {
-                return null;
-            }
-
-            throw $exception;
-        }
+        // Any failure of the lookup (even a 4xx such as 429) proves nothing, so it propagates:
+        // shipping-core then keeps the row claimed with "outcome unknown" instead of risking a
+        // second parcel.
+        $items = $this->client->shipmentsByReference($reference);
 
         foreach ($items as $item) {
             if (($item['reference'] ?? null) === $reference
                 && ($item['status'] ?? null) !== 'canceled'
                 && is_scalar($item['id'] ?? null)
+                && !in_array((string) $item['id'], $deadIds, true)
                 && $this->failureReason($item) === null) {
                 /** @var array<string, mixed> $item */
                 return $item;
@@ -353,6 +357,26 @@ final readonly class ShipXShipments
         }
 
         return null;
+    }
+
+    /**
+     * ShipX ids already recorded on rows with this reference: a retried Failed row (its
+     * rejected ShipX shipment) and earlier failed or cancelled rows of the same line. None of
+     * them may be picked up again by the reference lookup.
+     *
+     * @return list<string>
+     */
+    private function deadShipmentIds(ShipmentRequest $request): array
+    {
+        $ids = Shipment::query()
+            ->where('order_id', $request->shipment->order_id)
+            ->where('reference', $request->reference)
+            ->whereNotNull('external_id')
+            ->pluck('external_id')
+            ->map(static fn (mixed $id): string => (string) $id)
+            ->all();
+
+        return array_values(array_unique($ids));
     }
 
     /**

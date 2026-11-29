@@ -31,6 +31,7 @@ return [
         'offers_unavailable' => 'InPost nie mógł przyjąć paczki: :reasons',
         'receiver_email' => 'Zamówienie nie ma adresu e-mail klienta, którego InPost wymaga dla paczki do paczkomatu.',
         'receiver_phone' => 'Zamówienie nie ma poprawnego polskiego numeru komórkowego (9 cyfr), którego InPost wymaga dla paczki do paczkomatu.',
+        'insurance_currency' => 'InPost ubezpiecza paczki tylko w PLN; dla zamówień w innej walucie zostaw ubezpieczenie puste.',
         'cod_not_on_delivery' => 'Pobranie jest możliwe tylko dla nieopłaconych zamówień płatnych przy odbiorze.',
     ],
 
@@ -63,6 +64,7 @@ return [
             'pickup_incomplete' => 'Adres odbioru w ustawieniach InPost jest niepełny: :fields.',
             'no_id' => 'InPost nie zwrócił identyfikatora zlecenia odbioru.',
             'none' => 'Ta przesyłka nie ma zlecenia odbioru kurierskiego.',
+            'outcome_unknown' => 'InPost nie odpowiedział, więc odbiór mógł zostać zamówiony. Sprawdź w Managerze InPost; paczki można zamówić ponownie po :minutes minutach.',
             'forbidden' => 'Nie możesz zmieniać jednego z zaznaczonych zamówień.',
         ],
     ],
