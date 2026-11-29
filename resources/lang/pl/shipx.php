@@ -68,7 +68,7 @@ return [
             'pickup_incomplete' => 'Adres odbioru w ustawieniach InPost jest niepełny: :fields.',
             'no_id' => 'InPost nie zwrócił identyfikatora zlecenia odbioru.',
             'none' => 'Ta przesyłka nie ma zlecenia odbioru kurierskiego.',
-            'outcome_unknown' => 'InPost nie odpowiedział, więc odbiór mógł zostać zamówiony. Sprawdź w Managerze InPost: jeśli nie ma tam zlecenia odbioru tych paczek, użyj przy każdej z nich „Sprawdziłem w Managerze InPost”, a potem zamów ponownie.',
+            'outcome_unknown' => 'InPost nie odpowiedział, więc odbiór mógł zostać zamówiony. Sprawdź w Managerze InPost: jeśli nie ma tam zlecenia odbioru tych paczek, użyj przy każdej z nich „Sprawdziłem w Managerze InPost” (dostępne minutę lub dwie po tym komunikacie), a potem zamów ponownie.',
             'database' => 'Baza danych nie przyjęła zmiany (zajęta lub zablokowana). Sprawdź status odbioru paczek, zanim spróbujesz ponownie.',
             'forbidden' => 'Nie możesz zmieniać jednego z zaznaczonych zamówień.',
         ],

@@ -68,7 +68,7 @@ return [
             'pickup_incomplete' => 'The pickup address on the InPost settings page is incomplete: :fields.',
             'no_id' => 'InPost did not return a pickup order id.',
             'none' => 'This shipment has no courier pickup order.',
-            'outcome_unknown' => 'InPost did not answer, so the pickup may have been ordered. Check the InPost Manager: if it has no pickup order for these parcels, use "I checked the InPost Manager" on each of them, then order again.',
+            'outcome_unknown' => 'InPost did not answer, so the pickup may have been ordered. Check the InPost Manager: if it has no pickup order for these parcels, use "I checked the InPost Manager" (available a minute or two after this message) on each of them, then order again.',
             'database' => 'The database did not accept the change (busy or locked). Check the pickup status of the parcels before trying again.',
             'forbidden' => 'You may not change one of the selected orders.',
         ],
