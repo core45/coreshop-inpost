@@ -92,7 +92,7 @@ it('keeps webhook 404s, whose URL holds a secret, out of the 404 log', function 
 
     $middleware->handle(Request::create('/some-missing-page'), $notFound);
     expect(Seo404Error::query()->count())->toBe(1);
-});
+})->skip(!class_exists(Log404Errors::class), 'Needs the Coreshop host: Log404Errors is its own 404 logging middleware.');
 
 it('accepts a comma-separated list of ranges', function (): void {
     config(['inpost.shipx.webhook_cidr' => '10.0.0.0/8, 91.216.25.0/24']);

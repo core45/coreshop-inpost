@@ -1,3 +1,6 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
 parameters:
 
     paths:
@@ -5,10 +8,16 @@ parameters:
 
     level: 7
 
-    # This package depends on the Coreshop kernel by design (App\Models\Shipping and
-    # App\Models\Currency, through core45/coreshop-shipping-core) — the `coreshop-` prefix
-    # declares it. Analysing the package in isolation therefore needs the host autoloader,
-    # which is why the host phpstan.neon includes packages/ while these live in the
-    # monorepo. This file is what the package repo will use once it is split out, together
-    # with a dev requirement on the host or a stub set.
+    # This package depends on the Coreshop kernel by design (App\Models\Order, Shipping,
+    # Currency, OrderItem, Product and SystemSetting, App\Services\Checkout\ShippingRateResolver,
+    # through core45/coreshop-shipping-core) - the `coreshop-` prefix declares it. Standalone,
+    # those classes come from coreshop-shipping-core's test fixtures (autoload-dev maps App\ to
+    # its tests/Fixtures/app), which mirror the host's properties and relations. Inside the
+    # monorepo the host phpstan.neon analyses packages/ against the real host classes instead.
     treatPhpDocTypesAsCertain: false
+
+    # Larastan reads model columns from migrations: the host tables come from the fixtures.
+    databaseMigrationsPath:
+        - vendor/core45/coreshop-shipping-core/tests/Fixtures/database/migrations
+        - vendor/core45/coreshop-shipping-core/database/migrations
+        - database/migrations

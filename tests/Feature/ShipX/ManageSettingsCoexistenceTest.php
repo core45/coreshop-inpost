@@ -18,4 +18,4 @@ it('leaves the general settings page working and the inpost.* rows untouched whe
 
     expect(SystemSetting::query()->where('key', 'inpost.sender_name')->value('value'))->toBe('Jan Kowalski')
         ->and(SystemSetting::query()->where('key', 'shipping.order_status_sync')->value('value'))->toBe('1');
-});
+})->skip(!class_exists(ManageSettings::class), 'Needs the Coreshop host: ManageSettings is its own settings page.');

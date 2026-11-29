@@ -1,0 +1,4 @@
+# Testbench CLI and Larastan: the application they boot registers this package's provider, so
+# static analysis sees its views, translations and console command signatures, as in a host.
+providers:
+  - Core45\InPost\InPostServiceProvider

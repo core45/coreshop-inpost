@@ -1,16 +1,34 @@
 # Tests for core45/coreshop-inpost
 
-The behaviour tests live in this package (`tests/Feature`, helpers in `tests/Support`,
-namespace `Core45\InPost\Tests\`): sync, schedule, handler, picker, install/uninstall,
-migrations, provider, ShipX and Returns. Every InPost API call is faked with `Http::fake`.
+The behaviour tests live in `tests/Feature` (helpers in `tests/Support`, namespace
+`Core45\InPost\Tests\`): sync, schedule, handler, picker, install/uninstall, migrations,
+provider, ShipX and Returns. Every InPost API call is faked with `Http::fake`.
 
-They still run against the host application (Stoplast): the handler type-hints the host's
-`App\Models\Currency`, `inpost:install` writes the host's `shippings` rows and the tests use the
-host's models and factories. They are wired into the host `Feature` testsuite
-(`phpunit.xml`), `tests/Pest.php` and the root `autoload-dev`.
+The same tests run in two places.
 
-Run from the host:
+## Standalone (this package's CI)
+
+    composer install
+    vendor/bin/pest
+    vendor/bin/phpstan analyse
+
+core45/coreshop-shipping-core is a private repository (`repositories` in `composer.json`), so
+`composer install` needs SSH access to it; CI uses a read-only deploy key in the
+`SHIPPING_CORE_DEPLOY_KEY` secret.
+
+`tests/TestCase.php` extends shipping-core's Testbench test case and reuses its Coreshop host
+fixtures from `vendor/core45/coreshop-shipping-core/tests` (autoload-dev maps `App\`,
+`Database\Factories\` and `Core45\Shipping\Tests\` there): the host models, policies, the
+`admin` panel the InPost plugin joins, factories and host tables. A host class or column InPost
+needs is added to those fixtures in shipping-core.
+
+Two tests check the Coreshop host itself and are skipped standalone: the general settings page
+(`ManageSettingsCoexistenceTest`, host `App\Filament\Pages\ManageSettings`) and the webhook
+404 log (`WebhookTest`, host `App\Http\Middleware\Log404Errors`).
+
+## In the Coreshop host
 
     php artisan test --compact packages/coreshop-inpost/tests
 
-A standalone (Testbench) run is a separate, later step.
+The host's root `tests/Pest.php`, `phpunit.xml` and `autoload-dev` run the tests on its own
+`Tests\TestCase` and real kernel, where nothing is skipped.

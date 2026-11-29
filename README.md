@@ -135,7 +135,9 @@ code returns have a label, and whether ShipX tracking knows parcels created thro
 
 ## Tests
 
-See `tests/README.md`: the tests live in `tests/Feature/` and run in the host suite.
+See `tests/README.md`: the tests live in `tests/Feature/`. Standalone, `composer install` then
+`vendor/bin/pest` and `vendor/bin/phpstan analyse` (GitHub Actions: `.github/workflows/ci.yml`, PHP 8.4
+and 8.5); inside the Coreshop host they run in the host suite.
 
 ## Shipments (ShipX)
 
