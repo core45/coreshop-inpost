@@ -14,9 +14,9 @@ use Core45\InPost\Enums\ParcelTemplate;
  * Picks the smallest locker size that fits an order's products, from the product dimensions
  * (width_mm, height_mm, depth_mm) and weight (unit_weight_g).
  *
- * Only for an order that travels as one parcel (exactly one shipping line): order items carry
- * no cart key, so the products of a separately shipped line cannot be told apart from the
- * bulk ones. Anything unknown (a product without dimensions or weight, several shipping lines)
+ * Only for an order that travels as one parcel (exactly one shipping line): the selector does
+ * not read order_items.shipment_line_key (orders placed before shipping-core wrote it have
+ * none), so the products of a separately shipped line are not told apart from the bulk ones. Anything unknown (a product without dimensions or weight, several shipping lines)
  * answers null and the shop's default size applies.
  */
 final class ParcelTemplateSelector
