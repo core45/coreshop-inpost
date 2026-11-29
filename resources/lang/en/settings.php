@@ -6,7 +6,7 @@ return [
 
     'navigation_label' => 'InPost settings',
     'title' => 'InPost settings',
-    'subheading' => 'How this shop sends InPost locker parcels. The API token stays in .env and is not shown here.',
+    'subheading' => 'How this shop sends InPost locker parcels. Only values that differ from the default (config or .env) are stored: a field left empty, or set to its default value, follows the default, also when it changes later. The API token stays in .env and is not shown here.',
     'save' => 'Save settings',
     'saved' => 'InPost settings saved',
 
@@ -46,6 +46,11 @@ return [
         'sender' => 'Printed on the label as the sender. Required while the ShipX token is set.',
         'pickup' => 'Where the courier collects parcels sent by courier pickup.',
         'order_status_sync' => 'A confirmed shipment sets the order to Shipped and mails the tracking link; a delivered one sets Delivered.',
+    ],
+
+    'hint' => [
+        'default' => 'Default',
+        'stored' => 'Set on this page',
     ],
 
     'validation' => [

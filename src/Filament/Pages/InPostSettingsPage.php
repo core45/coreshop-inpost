@@ -35,7 +35,10 @@ use Illuminate\Support\Facades\Gate;
  * pickup data, parcel size, labels, insurance, cash on delivery and the order status sync.
  * Stored in system_settings (inpost.* keys and shipping.order_status_sync) with config
  * fallbacks; only values that differ from the config default are stored, and an emptied field
- * goes back to it (InPostSettings::save()). Secrets stay in .env and are never shown here.
+ * goes back to it (InPostSettings::save()): a value equal to the default is not stored either,
+ * so it keeps following the default when .env or config changes later. Each field's hint says
+ * whether it follows the default or is set here (sourceHint()). Secrets stay in .env and are
+ * never shown here.
  *
  * Guarded like ManageSettings: the SystemSetting update ability (Update:SystemSetting),
  * checked again inside save().
@@ -125,31 +128,37 @@ final class InPostSettingsPage extends Page implements HasForms
                     ->schema([
                         Select::make('sending_method')
                             ->label(__('inpost::settings.fields.sending_method'))
+                            ->hint(fn (): string => $this->sourceHint('sending_method'))
                             ->helperText(__('inpost::settings.help.sending_method'))
                             ->options(SendingMethod::options())
                             ->required(),
                         TextInput::make('dropoff_point')
                             ->label(__('inpost::settings.fields.dropoff_point'))
+                            ->hint(fn (): string => $this->sourceHint('dropoff_point'))
                             ->helperText(__('inpost::settings.help.dropoff_point'))
                             ->regex('/^[A-Za-z0-9-]{3,32}$/')
                             ->maxLength(32),
                         Select::make('parcel_template')
                             ->label(__('inpost::settings.fields.parcel_template'))
+                            ->hint(fn (): string => $this->sourceHint('parcel_template'))
                             ->helperText(__('inpost::settings.help.parcel_template'))
                             ->options(ParcelTemplate::options())
                             ->required(),
                         TextInput::make('insurance_amount')
                             ->label(__('inpost::settings.fields.insurance_amount'))
+                            ->hint(fn (): string => $this->sourceHint('insurance_amount'))
                             ->numeric()
                             ->minValue(0)
                             ->step(0.01)
                             ->suffix(InPostLockerHandler::CASH_ON_DELIVERY_CURRENCY),
                         Select::make('label_format')
                             ->label(__('inpost::settings.fields.label_format'))
+                            ->hint(fn (): string => $this->sourceHint('label_format'))
                             ->options(LabelFormat::options())
                             ->required(),
                         Select::make('label_type')
                             ->label(__('inpost::settings.fields.label_type'))
+                            ->hint(fn (): string => $this->sourceHint('label_type'))
                             ->options(LabelType::options())
                             ->required(),
                     ]),
@@ -158,10 +167,12 @@ final class InPostSettingsPage extends Page implements HasForms
                     ->schema([
                         Toggle::make('cod_enabled')
                             ->label(__('inpost::settings.fields.cod_enabled'))
+                            ->hint(fn (): string => $this->sourceHint('cod_enabled'))
                             ->inline(false)
                             ->live(),
                         TextInput::make('cod_max_amount')
                             ->label(__('inpost::settings.fields.cod_max_amount'))
+                            ->hint(fn (): string => $this->sourceHint('cod_max_amount'))
                             ->helperText(__('inpost::settings.help.cod_max_amount'))
                             ->numeric()
                             ->minValue(0.01)
@@ -181,6 +192,7 @@ final class InPostSettingsPage extends Page implements HasForms
                     ->schema([
                         Toggle::make('order_status_sync')
                             ->label(__('inpost::settings.fields.order_status_sync'))
+                            ->hint(fn (): string => $this->sourceHint('order_status_sync'))
                             ->helperText(__('inpost::settings.help.order_status_sync'))
                             ->inline(false),
                     ]),
@@ -241,6 +253,50 @@ final class InPostSettingsPage extends Page implements HasForms
     }
 
     /**
+     * "Default" while the field's setting has no stored row (the config or .env default
+     * applies), "Set on this page" otherwise. save() stores nothing for an empty value or one
+     * equal to the default, so such a field shows "Default" again after saving.
+     */
+    public function sourceHint(string $field): string
+    {
+        $key = self::settingKeys()[$field] ?? null;
+
+        return $key !== null && app(InPostSettings::class)->stored($key) !== null
+            ? __('inpost::settings.hint.stored')
+            : __('inpost::settings.hint.default');
+    }
+
+    /**
+     * Form field => system_settings key.
+     *
+     * @return array<string, string>
+     */
+    private static function settingKeys(): array
+    {
+        $keys = [
+            'sending_method' => InPostSettings::SENDING_METHOD,
+            'dropoff_point' => InPostSettings::DROPOFF_POINT,
+            'parcel_template' => InPostSettings::PARCEL_TEMPLATE,
+            'insurance_amount' => InPostSettings::INSURANCE_AMOUNT,
+            'label_format' => InPostSettings::LABEL_FORMAT,
+            'label_type' => InPostSettings::LABEL_TYPE,
+            'cod_enabled' => InPostSettings::COD_ENABLED,
+            'cod_max_amount' => InPostSettings::COD_MAX_AMOUNT,
+            'order_status_sync' => OrderStatusSyncSetting::KEY,
+        ];
+
+        foreach (InPostSettings::SENDER_FIELDS as $field) {
+            $keys['sender_'.$field] = InPostSettings::SENDER_PREFIX.$field;
+        }
+
+        foreach (InPostSettings::PICKUP_FIELDS as $field) {
+            $keys['pickup_'.$field] = InPostSettings::PICKUP_PREFIX.$field;
+        }
+
+        return $keys;
+    }
+
+    /**
      * @param  list<string>  $fields
      * @return list<TextInput>
      */
@@ -251,6 +307,7 @@ final class InPostSettingsPage extends Page implements HasForms
         foreach ($fields as $field) {
             $input = TextInput::make($prefix.'_'.$field)
                 ->label(__('inpost::settings.fields.'.$field))
+                ->hint(fn (): string => $this->sourceHint($prefix.'_'.$field))
                 ->maxLength(255);
 
             $input = match ($field) {

@@ -6,7 +6,7 @@ return [
 
     'navigation_label' => 'Ustawienia InPost',
     'title' => 'Ustawienia InPost',
-    'subheading' => 'Jak ten sklep nadaje paczki do paczkomatów InPost. Token API zostaje w .env i nie jest tu pokazywany.',
+    'subheading' => 'Jak ten sklep nadaje paczki do paczkomatów InPost. Zapisywane są tylko wartości inne niż domyślne (z config lub .env): pole puste albo ustawione na wartość domyślną korzysta z wartości domyślnej, także gdy ta później się zmieni. Token API zostaje w .env i nie jest tu pokazywany.',
     'save' => 'Zapisz ustawienia',
     'saved' => 'Zapisano ustawienia InPost',
 
@@ -46,6 +46,11 @@ return [
         'sender' => 'Drukowany na etykiecie jako nadawca. Wymagany, gdy ustawiony jest token ShipX.',
         'pickup' => 'Skąd kurier odbiera paczki nadawane przez odbiór kurierski.',
         'order_status_sync' => 'Potwierdzona przesyłka ustawia zamówienie jako Wysłane i wysyła link do śledzenia; doręczona ustawia Dostarczone.',
+    ],
+
+    'hint' => [
+        'default' => 'Domyślne',
+        'stored' => 'Ustawione tutaj',
     ],
 
     'validation' => [
