@@ -24,7 +24,7 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * The InPost Returns side of InPostLockerHandler's CreatesReturns capability (D9): optional,
+ * The InPost Returns side of InPostLockerHandler's CreatesReturns capability: optional,
  * on only while INPOST_RETURNS_CLIENT_ID, _CLIENT_SECRET and _ORGANIZATION_ID are set.
  *
  * Error contract with shipping-core: a refusal (HTTP 4xx), missing customer data or a failed

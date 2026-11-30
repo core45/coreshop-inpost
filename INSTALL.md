@@ -430,15 +430,15 @@ Expect: a value other than `sync` (for example `database` or `redis`).
 
 ## InPost settings page
 
-Filament page `admin/inpost-settings` (route name `filament.admin.pages.inpost-settings`). The user needs `Update:SystemSetting`. The page stores per-client values in `system_settings` (keys `inpost.*`) and each falls back to config. Courier pickups are ordered on `admin/inpost-dispatch-orders`.
+Filament page `admin/inpost-settings` (route name `filament.admin.pages.inpost-settings`). The user needs the `update` ability on the host's `SystemSetting` model (the host's policy; in a Filament Shield shop typically `Update:SystemSetting`). The page stores per-client values in `system_settings` (keys `inpost.*`) and each falls back to config. Courier pickups are ordered on `admin/inpost-dispatch-orders`.
 
 Ask the owner for these values. They are business choices, not defaults to copy:
 
-- **Sending method (D7)**: how parcels reach InPost. `parcel_locker` (drop at a locker), `pop` (drop at a point) or `dispatch_order` (courier pickup). For `parcel_locker` and `pop`, ask for the drop-off point code (for example `KRA01M`). For `dispatch_order`, the pickup address must be complete (doctor id `inpost.shipx_pickup_incomplete`).
+- **Sending method**: how parcels reach InPost. `parcel_locker` (drop at a locker), `pop` (drop at a point) or `dispatch_order` (courier pickup). For `parcel_locker` and `pop`, ask for the drop-off point code (for example `KRA01M`). For `dispatch_order`, the pickup address must be complete (doctor id `inpost.shipx_pickup_incomplete`).
 - **Sender data**: name, company, street, building number, city, postcode, phone, email. Doctor id `inpost.shipx_sender_incomplete` (warning) lists the missing fields. Without sender data, ShipX uses the organization's own data from the InPost Manager.
 - **Parcel size and label**: default parcel template (small, medium, large), label format (`Pdf`, `Zpl`, `Epl`) and type (`normal`, `A6`).
 - **Insurance and pay at the locker**: default insurance in grosze (empty is none), whether pay at the locker (cash on delivery) is on, and its highest total in grosze (default 500000 = 5 000 PLN, to be checked against the shop's InPost contract).
-- **Order status sync (D8)**: whether a confirmed shipment moves the order to SHIPPED and mails the tracking link, and whether an all-delivered order becomes DELIVERED. On by default. It is shipping-core's setting `shipping.order_status_sync`.
+- **Order status sync**: whether a confirmed shipment moves the order to SHIPPED and mails the tracking link, and whether an all-delivered order becomes DELIVERED. On by default. It is shipping-core's setting `shipping.order_status_sync`.
 
 The page subheading explains this, and each field is marked "Default" (follows config or `.env`) or "Set on this page". Only values that differ from the config default are stored. An emptied field removes the row, so a later `.env` change still applies.
 
@@ -448,7 +448,7 @@ Accept: the page `admin/inpost-settings` opens for an admin (`php artisan route:
 
 ## Returns
 
-**Optional, per client (D9).** Only a client that has an InPost Returns agreement can use it. If the owner does not know about such an agreement, skip this section: doctor id `inpost.returns_not_configured` is a warning that passes, and the Create return action stays hidden.
+**Optional, per client.** Only a client that has an InPost Returns agreement can use it. If the owner does not know about such an agreement, skip this section: doctor id `inpost.returns_not_configured` is a warning that passes, and the Create return action stays hidden.
 
 Ask the owner (or the InPost Integration Team contact or Account Manager the owner works with) for:
 
@@ -476,6 +476,7 @@ Tell the owner, and add to your report:
 - Nothing is logged: no request, header, body or token.
 
 Do not edit the privacy policy text yourself unless the owner asks.
+- Host duty, not done by the package: `/inpost` URLs and the webhook URL carry tokens or personal data, so the host's 404 log and Telescope must not record them. Check with `grep -rn "inpost\|webhooks" config/telescope.php app/` (and the host's 404 logger), then report what you found; do not change the host's logging yourself unless the owner asks.
 
 ## Verify
 

@@ -47,7 +47,7 @@ final class ReturnsClient
     private const string UUID_PATTERN = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i';
 
     /**
-     * Whether Returns is switched on for this shop (D9): all three credentials are set.
+     * Whether Returns is switched on for this shop: all three credentials are set.
      */
     public static function isConfigured(): bool
     {

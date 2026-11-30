@@ -739,7 +739,7 @@ final readonly class ShipXShipments
      * Cash to collect, grosze, or null. Only for an unpaid order paid with the on-delivery
      * method of this handler (coreshop-shipping.payment_rules.on_delivery_by_handler
      * ['inpost_locker'], "pay at the locker"; never courier cash on delivery), in PLN, within
-     * the D5 limit. The same rule as ShipmentService::collectsOnDelivery(); shipping-core already
+     * the COD limit. The same rule as ShipmentService::collectsOnDelivery(); shipping-core already
      * capped the amount so all parcels of the order together collect at most its total.
      *
      * @throws ShipmentOperationFailed

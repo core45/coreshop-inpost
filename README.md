@@ -177,12 +177,12 @@ and `shipping:doctor` only warns.
 | `filament.panel_id`, `filament.navigation_group` | - | `admin`, `null` | Where the InPost pages appear. |
 
 **Settings page** (Filament, added by `InPostPlugin` through `Panel::configureUsing`; slug `inpost-settings`, needs
-`Update:SystemSetting`): per-client values in `system_settings` under `inpost.*`, each falling back to config. The API token is never on the page (`.env` only):
+the `update` ability on the host's `SystemSetting` model, through the host's policy; in a Filament Shield shop typically `Update:SystemSetting`): per-client values in `system_settings` under `inpost.*`, each falling back to config. The API token is never on the page (`.env` only):
 `inpost.sending_method` (`parcel_locker` | `pop` | `dispatch_order`), `inpost.dropoff_point`,
 `inpost.parcel_template`, `inpost.label_format`, `inpost.label_type`, `inpost.insurance_amount` and
 `inpost.cod_max_amount` (grosze), `inpost.cod_enabled`, `inpost.sender_*` and `inpost.pickup_*`
 (name, company, street, building_number, city, postcode, phone, email), and shipping-core's
-`shipping.order_status_sync` (D8). The COD answers of the handler read the settings first, then config.
+`shipping.order_status_sync` . The COD answers of the handler read the settings first, then config.
 Each field's hint shows "Default" or "Set on this page", and the subheading explains the rule. Only values that differ from the config default are stored; an emptied field, or one set back to its
 default, removes the row, so a later `.env` change still applies. The COD limit is required only while
 COD is on.
@@ -196,7 +196,7 @@ characters once): a live ShipX shipment with the same reference is reused (skipp
 with every offer unavailable and ids the shop already gave up on, including a retried row's
 `meta['previous_external_ids']`), so a Retry after a lost answer never creates a second parcel; if that
 lookup fails at all, nothing is posted. A hit whose target point, parcel size, COD or insurance differs
-is refused with an error naming it; nothing is posted. The Failed row keeps the id in `meta['conflicting_external_id']` and offers two actions: "Adopt InPost shipment :id" (re-reads it with `GET /v1/shipments/{id}`, refuses cancelled, rejected or other-reference ones, then takes over its point, size and amounts) and "Ignore shipment :id" (Retry then creates a new parcel); both need the permission `Update:Order`. Cancelling it in the InPost Manager, then Retry, also works.
+is refused with an error naming it; nothing is posted. The Failed row keeps the id in `meta['conflicting_external_id']` and offers two actions: "Adopt InPost shipment :id" (re-reads it with `GET /v1/shipments/{id}`, refuses cancelled, rejected or other-reference ones, then takes over its point, size and amounts) and "Ignore shipment :id" (Retry then creates a new parcel); both need the `update` ability on the order (the host's Order policy; in a Filament Shield shop typically `Update:Order`). Cancelling it in the InPost Manager, then Retry, also works.
 A reference listing that is malformed, or incomplete (more entries announced than returned within 10 pages of 100), keeps "outcome unknown" and never creates a parcel. COD is sent only for a line that collects on delivery and only up to what the order's other active parcels leave of the order total (see the shipping-core README).
 A 4xx on create is stored as Failed with InPost's message; a timeout or 5xx leaves the row claimed with
 "outcome unknown". Insurance is offered and sent in PLN only. The parcel size is the
@@ -232,7 +232,7 @@ shipping-core's idempotent `applyTracking()`. Unknown shipments, and any failure
 answer 200 (logged). The refresh job retries with backoff when ShipX is unreachable, times out or answers 5xx (`ShipmentOperationFailed::$transient`); a 4xx or the last attempt is logged and dropped. The IP check uses `$request->ip()` (an IPv4-mapped IPv6 address counts as IPv4), so
 behind a proxy or CDN `TRUSTED_PROXIES` must list the proxy addresses explicitly; a trust-any-peer value
 (`*`, `**`, `REMOTE_ADDR`, `0.0.0.0/0`, `::/0`) lets a client choose its IP via `X-Forwarded-For`
-(`shipping:doctor`: an error while the webhook is on). The host keeps `/webhooks` and `/inpost` 404s out of its 404 log, stores every other logged 404 URL (and its referer) without the query string, and Telescope ignores `inpost/returns/*` and `webhooks/*` requests, because signed label links and webhook URLs carry secrets. Paste
+(`shipping:doctor`: an error while the webhook is on). The package itself does not configure any 404 log or Telescope. Host requirement: keep `/inpost` URLs and webhook URLs (`/webhooks/...`) out of the host's 404 log and Telescope, and store other logged 404 URLs without the query string, because signed label links and webhook URLs carry secrets. Paste
 `https://<shop>/webhooks/inpost/shipx/<INPOST_SHIPX_WEBHOOK_SECRET>` into the InPost Manager.
 
 **Privacy.** The receiver's name, email and phone are sent to InPost; the shop's privacy policy must name

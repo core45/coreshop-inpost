@@ -16,7 +16,7 @@ use Core45\Shipping\Models\Shipment;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Courier pickups for shipments sent with sending_method 'dispatch_order' (D7):
+ * Courier pickups for shipments sent with sending_method 'dispatch_order':
  * POST /v1/organizations/{org}/dispatch_orders with the pickup address, name and phone from
  * the InPost settings page. ShipX answers with the dispatch order id at once; InPost's own
  * order number arrives later in external_id, fetched by refresh().

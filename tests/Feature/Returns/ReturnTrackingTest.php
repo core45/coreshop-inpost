@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Notification;
 beforeEach(function (): void {
     Notification::fake();
     ReturnsTesting::configure();
-    // D8 on: the order must still not move for a return.
+    // Order status sync on: the order must still not move for a return.
     config(['coreshop-shipping.order_status_sync' => true]);
 });
 

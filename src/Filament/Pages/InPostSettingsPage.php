@@ -31,7 +31,7 @@ use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\Gate;
 
 /**
- * The per-client InPost values (D5, D7, D8): sending method and drop-off point, sender and
+ * The per-client InPost values: sending method and drop-off point, sender and
  * pickup data, parcel size, labels, insurance, cash on delivery and the order status sync.
  * Stored in system_settings (inpost.* keys and shipping.order_status_sync) with config
  * fallbacks; only values that differ from the config default are stored, and an emptied field

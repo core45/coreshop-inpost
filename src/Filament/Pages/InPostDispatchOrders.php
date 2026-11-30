@@ -31,7 +31,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Courier pickups (D7 sending method 'dispatch_order'): confirmed InPost shipments, with a
+ * Courier pickups (sending method 'dispatch_order'): confirmed InPost shipments, with a
  * bulk "Order courier pickup" action and a per-row refresh of the dispatch order.
  *
  * Orders go through the handler's OrdersPickups capability (shipping-core). The page lives in

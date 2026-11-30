@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Core45\InPost\Enums;
 
 /**
- * How a parcel reaches InPost (owner decision D7, each client's daily choice): dropped at a
+ * How a parcel reaches InPost (each client's choice): dropped at a
  * parcel locker, handed in at a POP (Partner Obsługi Paczek), or collected by a courier
  * ordered with a dispatch order. The value is ShipX's custom_attributes.sending_method.
  */

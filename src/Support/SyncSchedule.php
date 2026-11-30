@@ -12,7 +12,7 @@ use Cron\CronExpression;
  */
 final class SyncSchedule
 {
-    /** Daily at 03:00 (owner decision D2). */
+    /** Daily at 03:00. */
     public const string DEFAULT_CRON = '0 3 * * *';
 
     public const string COMMAND = 'inpost:sync-points';

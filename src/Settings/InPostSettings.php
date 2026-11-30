@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\DB;
  * OrderStatusSyncSetting). An empty value means "not set": the config default applies.
  *
  * save() stores only values that differ from those defaults (defaults()); an empty value or
- * one equal to its default removes the row. So a later .env or config change (D5) still
+ * one equal to its default removes the row. So a later .env or config change still
  * reaches every field the admin did not deliberately change.
  *
  * Secrets never live here (system_settings values are plain text): the ShipX token and the
@@ -123,7 +123,7 @@ final class InPostSettings
     }
 
     /**
-     * D5: the settings page wins, then config('inpost.cod.enabled').
+     * The settings page wins, then config('inpost.cod.enabled').
      */
     public function codEnabled(): bool
     {

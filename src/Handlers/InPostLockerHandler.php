@@ -63,7 +63,7 @@ use Throwable;
  * courier pickups, adopting a shipment found by reference);
  * they need INPOST_SHIPX_TOKEN and INPOST_SHIPX_ORGANIZATION_ID. Returns go through the InPost
  * Returns API and are offered only while INPOST_RETURNS_CLIENT_ID, _CLIENT_SECRET and
- * _ORGANIZATION_ID are set (D9); return rows are tracked by tracking number. Collaborators are resolved
+ * _ORGANIZATION_ID are set (optional per client); return rows are tracked by tracking number. Collaborators are resolved
  * lazily from the container, so the handler stays constructible with no arguments.
  *
  * $hostBasePath is the host root the doctor's leftover checks scan (default base_path()); only
@@ -184,7 +184,7 @@ final readonly class InPostLockerHandler implements AdoptsExistingShipments, Can
     }
 
     /**
-     * D5: the InPost settings page wins, then config('inpost.cod.enabled').
+     * The InPost settings page wins, then config('inpost.cod.enabled').
      */
     public function supportsCashOnDelivery(): bool
     {
@@ -337,7 +337,7 @@ final readonly class InPostLockerHandler implements AdoptsExistingShipments, Can
     }
 
     /**
-     * D9: only while InPost Returns is configured, for a delivered (or waiting-at-the-locker)
+     * Only while InPost Returns is configured, for a delivered (or waiting-at-the-locker)
      * outbound InPost shipment without an open return.
      */
     public function canCreateReturn(Shipment $shipment): bool
@@ -730,7 +730,7 @@ final readonly class InPostLockerHandler implements AdoptsExistingShipments, Can
     }
 
     /**
-     * InPost Returns checks (D9). Not configured is reported as passed: Returns is optional per
+     * InPost Returns checks. Not configured is reported as passed: Returns is optional per
      * client, so a shop without a Returns agreement is not misconfigured. The API is called
      * only when every credential is set.
      *

@@ -163,7 +163,7 @@ return [
     */
     'shipments' => [
 
-        /* How parcels reach InPost (D7): parcel_locker, pop or dispatch_order. */
+        /* How parcels reach InPost: parcel_locker, pop or dispatch_order. */
         'sending_method' => env('INPOST_SHIPX_SENDING_METHOD', 'parcel_locker'),
 
         /* Drop-off point code for parcel_locker or pop sending, e.g. KRA01M. */
@@ -201,7 +201,7 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | InPost Returns (optional per client, D9)
+    | InPost Returns (optional per client)
     |--------------------------------------------------------------------------
     |
     | The Returns API v1 (https://developers.inpost-group.com/returns), OAuth2
