@@ -50,7 +50,7 @@ it('fails when only one of the token and the organization id is set', function (
 
 it('warns while the sender data is incomplete and prints the webhook URL without its secret', function (): void {
     ShipXTesting::configure();
-    Http::fake([ShipXTesting::url('/v1/organizations/4321') => Http::response(['id' => 4321, 'name' => 'Stoplast'])]);
+    Http::fake([ShipXTesting::url('/v1/organizations/4321') => Http::response(['id' => 4321, 'name' => 'Example Shop'])]);
 
     $checks = shipXChecks();
 

@@ -64,7 +64,7 @@ final class ShipXTesting
         $values = [];
 
         foreach ([
-            'name' => 'Jan Kowalski', 'company' => 'Stoplast Sp. z o.o.', 'street' => 'Przemysłowa',
+            'name' => 'Jan Kowalski', 'company' => 'Example Shop Sp. z o.o.', 'street' => 'Przemysłowa',
             'building_number' => '12', 'city' => 'Kraków', 'postcode' => '30-701',
             'phone' => '+48 600 700 800', 'email' => 'sklep@example.com',
         ] as $field => $value) {

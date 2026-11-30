@@ -5,7 +5,7 @@ Run each command exactly as written. After each command, compare the output with
 
 Words used here:
 - **doctor** means `php artisan shipping:doctor`.
-- **host** means this shop's own code under `app/`, `config/`, `resources/`.
+- **host** means the shop's own code under `app/`, `config/`, `resources/` (the shop that installs the package).
 - **owner** means the person who runs the shop. Only the owner has the InPost credentials.
 - **anchor** means an exact string. Find it with `grep -rn 'ANCHOR' app resources config`. Never use line numbers.
 
@@ -60,7 +60,7 @@ Where each InPost check is explained (the doctor's own `install_section` may be 
 | `inpost.shipx_sender_incomplete`, `inpost.shipx_pickup_incomplete` | warning | InPost settings page |
 | `inpost.returns_not_configured`, `inpost.returns_credentials_incomplete`, `inpost.returns_organization_id_invalid`, `inpost.returns_token_refused`, `inpost.returns_unreachable`, `inpost.returns_expiration_days`, `inpost.returns_sandbox_mismatch` | warning or error | Returns |
 
-Doctor output on a shop where no migration of either package has run yet (real output from this shop's local database; `--json` shows the same checks as objects):
+Doctor output on a shop where no migration of either package has run yet (example output; `--json` shows the same checks as objects):
 
 ```
 [FAIL] core.column: The shippings.handler column does not exist.
@@ -174,16 +174,14 @@ Both packages load their own migrations. You never publish them.
 php artisan migrate --pretend
 ```
 
-Expect: `--pretend` prints each pending migration as a header line (the migration file name followed by dots), and under it one indented line per SQL statement, starting with `⇂`. The statements belong to the header line above them. Real output from this shop's local database (shortened):
+Expect: `--pretend` prints each pending migration as a header line (the migration file name followed by dots), and under it one indented line per SQL statement, starting with `⇂`. The statements belong to the header line above them. Example output (shortened; the shop's own pending migrations will differ):
 
 ```
   2026_11_28_000000_add_handler_to_shippings_table ...........................
   ⇂ alter table `shippings` add `handler` varchar(50) null
   ⇂ alter table `shippings` add index `shippings_handler_index`(`handler`)
-  2026_11_28_000001_drop_legacy_reports_table ................................
-  ⇂ drop table if exists `legacy_reports`
-  2026_11_28_000003_drop_geo_scoring_tables_and_permissions ..................
-  ⇂ drop table if exists `geo_score_snapshots`
+  2026_11_28_000001_drop_old_example_table ...................................
+  ⇂ drop table if exists `old_example_table`
   2026_11_28_100000_create_shipments_table ...................................
   ⇂ create table `shipments` (...)
   2026_11_29_000000_add_search_columns_to_paczkomat_points_table .............
@@ -192,9 +190,9 @@ Expect: `--pretend` prints each pending migration as a header line (the migratio
   ⇂ alter table `paczkomat_points` add `missing_since` timestamp null
 ```
 
-The migrations of the two packages are: `add_handler_to_shippings_table`, `create_shipments_table`, `create_shipment_events_table`, and (InPost) `create_paczkomat_points_table` (only when the table does not exist), `add_search_columns_to_paczkomat_points_table`, `add_missing_since_to_paczkomat_points_table`. Other pending migrations of the shop may also be listed, as in the example (the `drop_legacy_reports...` and `drop_geo...` ones are not from these packages). A shop may also carry its own migration that binds a row to the handler (this shop has `bind_locker_shipping_to_inpost_handler`); that is not an error. That host migration throws when `shippings.handler` is missing, so run the package migrations first.
+The migrations of the two packages are: `add_handler_to_shippings_table`, `create_shipments_table`, `create_shipment_events_table`, and (InPost) `create_paczkomat_points_table` (only when the table does not exist), `add_search_columns_to_paczkomat_points_table`, `add_missing_since_to_paczkomat_points_table`. Other pending migrations of the shop may also be listed, as in the example (the `drop_old_example_table` one is not from these packages). A shop may also carry its own migration that binds a row to the handler (for example a `bind_locker_shipping_to_inpost_handler`); that is not an error. That host migration throws when `shippings.handler` is missing, so run the package migrations first.
 
-Read the header lines first. A `drop` or `rename` statement under a header that is **not** one of the package migrations: stop and ask the owner before step 3, because `php artisan migrate` runs every pending migration, not only these (in the example above it would drop `legacy_reports` and `geo_score_snapshots`). To list only the headers and the destructive statements:
+Read the header lines first. A `drop` or `rename` statement under a header that is **not** one of the package migrations: stop and ask the owner before step 3, because `php artisan migrate` runs every pending migration, not only these (in the example above it would drop `old_example_table`). To list only the headers and the destructive statements:
 
 ```bash
 php artisan migrate --pretend | grep -iE '^\s+[0-9]{4}_[0-9]{2}_[0-9]{2}_|drop |rename '
@@ -207,7 +205,7 @@ php artisan migrate --pretend | grep -iE '^\s+[0-9]{4}_[0-9]{2}_[0-9]{2}_|drop |
 php artisan migrate
 ```
 
-Expect: a line ending in `DONE` for each pending migration, including the ones of these packages.
+Expect: a line ending in `DONE` for each pending migration, including the ones of these packages. `add_search_columns_to_paczkomat_points_table` backfills `city`, `postcode` and `street` for every stored point row (about 35 000 rows on a shop that already has the table) in chunks, inside transactions, so it takes noticeably longer than a normal migration. `create_paczkomat_points_table` keeps its old filename, so a shop that already ran it skips it. The package migrations never bind a shipping row.
 
 4. Check:
 
@@ -249,7 +247,7 @@ No shippings row is bound to 'inpost_locker'. Rows named like a locker method: 4
 - A hint `Rows named like a locker method: N.` and exactly one row that is clearly the Paczkomat method: that is a candidate, not a decision. Confirm with the name column. If the name does not clearly say InPost or Paczkomat, or two rows could be the locker method, stop and ask the owner.
 - `No row is named like a locker method.`: ask the owner whether the shop already has a locker row under another name. If it has none, use `--create`.
 
-In this local database (migrations pending) the dry run prints instead:
+On a shop whose migrations are still pending the dry run prints instead:
 
 ```
 Dry run: nothing will be changed.
@@ -271,6 +269,8 @@ php artisan inpost:install --create
 ```
 
 `--create` makes a new row with price 0 that is **inactive**, named like the translated `Paczkomat` default. It never activates anything. Tell the owner to set the price or the zone rates in the admin panel and then activate the row.
+
+The same binding can be done by hand in the admin panel: Shipping, edit the method, field **Handler** (a select fed from the registry), pick the InPost locker handler. An empty handler is an ordinary zone-priced method. A row whose handler is not installed is hidden from customers on purpose (fail closed) and the form shows a notice. `inpost:install` does the same and also runs the first points sync, so prefer it. Price and active flag of the row are the owner's job.
 
 Rules:
 - `--shipping-id` and `--create` are exclusive. `--shipping-id` must be a positive whole number.
@@ -304,7 +304,7 @@ Expect (real output; the "Next Due" text follows your locale):
 With shipping-core installed the list also holds the daily return expiry (real output; the "Next Due" text follows your locale):
 
 ```
-  40   4   * * *  php artisan shipping:expire-returns ... Next Due: za 1 godzinę
+  40   4   * * *  php artisan shipping:expire-returns ... Next Due: 2 hours from now
 ```
 
 `php artisan schedule:list | grep -i return` shows it.
@@ -315,7 +315,7 @@ The first line is gone when `INPOST_SYNC_ENABLED=false`; the second when `INPOST
 
 3. Doctor ids: `inpost.points_empty` (no operating point stored): run `php artisan inpost:sync-points` and read its output. `inpost.sync_cron_invalid`: set `INPOST_SYNC_CRON` to a five-field cron expression such as `0 3 * * *`, or remove it. `inpost.sync_stale`: run the sync by hand, then check the cron entry from step 2.
 
-`inpost:sync-points` changes nothing unless the whole list was fetched and looks complete. `--min-ratio=0.5` and `--force` loosen only the "fewer operating points than before" guard. Use `--force` only after the owner has seen the refusal message and agrees.
+`inpost:sync-points` changes nothing unless the whole list was fetched and looks complete. Lowering `--min-ratio` (default 0.9) and `--force` loosen only the "fewer operating points than before" guard. Use `--force` only after the owner has seen the refusal message and agrees.
 
 ## Host adoption
 
@@ -327,6 +327,8 @@ Two InPost-specific failures belong here:
 - `inpost.host_picker_leftover`: the host still has the old `paczkomat-delivery-point-search` Livewire component. Mount the picker from the handler instead: `<livewire:dynamic-component :is="$handler->pickerComponent()" />` (this is Pair 7 of the shipping-core file), then delete the old class and its blade view.
 
 Both checks list the files they found in their message. Do not delete files the message does not list.
+
+Also in Host adoption: the host's order creator must write `order_items.shipment_line_key` (Pair 12 of the shipping-core file), so cash on delivery is split per parcel; doctor id `core.order_items_line_key` warns when the column is missing. The URL prefix `/inpost` belongs to this package (the signed return label link): the host must not route its own pages there, and its redirect rules and 404 log must treat it as reserved.
 
 If the host registers its own `inpost_locker` handler (an error `Shipping handler key "inpost_locker" is already registered` or a logged warning that the key is kept), set `INPOST_REGISTER_HANDLER=false` in `.env` only until the host registration is removed, then turn it back on. Never leave it `false` in production: with it `false`, the package handler is not registered and the install command prints a warning.
 
@@ -369,6 +371,8 @@ php artisan config:clear
 3. Run doctor. Expect `inpost.shipx_not_configured` and `inpost.shipx_credentials_incomplete` gone. Doctor id `inpost.shipx_organization` calls `GET /v1/organizations/{id}` on the ShipX base URL: if it fails, the token, the organization id or the sandbox flag is wrong. Ask the owner to re-check all three together. Do not retry in a loop.
 
 Only one of the two set: `inpost.shipx_credentials_incomplete` is an **error**. Set both or remove both.
+
+Before going live, smoke-test with a sandbox token and `INPOST_SHIPX_SANDBOX=true` (the README lists what has not been verified against the live API yet). Then switch to the production token and `false`.
 
 Accept: doctor shows neither `inpost.shipx_not_configured` nor `inpost.shipx_credentials_incomplete` as failed.
 
@@ -438,7 +442,7 @@ Ask the owner for these values. They are business choices, not defaults to copy:
 
 The page subheading explains this, and each field is marked "Default" (follows config or `.env`) or "Set on this page". Only values that differ from the config default are stored. An emptied field removes the row, so a later `.env` change still applies.
 
-Pay at the locker also needs the payment rule in `config/coreshop-shipping.php` `payment_rules.on_delivery_by_handler['inpost_locker']` to hold the id of the shop's "pay at the locker" payment method. Use the id from the shop's payment methods table; never copy 10 without checking. See `Payment rules` in the shipping-core file. Doctor id `core.payment_rules` fails when it does not match.
+Pay at the locker also needs the payment rule in `config/coreshop-shipping.php` `payment_rules.on_delivery_by_handler['inpost_locker']` to hold the id of the shop's "pay at the locker" payment method. Use the id from the shop's payment methods table; never copy another shop's id. See `Payment rules` in the shipping-core file. Doctor id `core.payment_rules` fails when it does not match. The locker id is offered only for a locker line that is the bulk line (or a cart whose physical separate lines are all lockers), while pay at the locker is on and the charge is at or below the limit; only PLN has a limit, so another charge currency never offers it. Courier cash on delivery is not offered for a locker. If the shop uses the locker payment method of `core45/coreshop-offline-payments`, `OFFLINE_PACZKOMAT_ENABLED=false` removes it from the offered methods.
 
 Accept: the page `admin/inpost-settings` opens for an admin (`php artisan route:list --path=inpost` lists it), and `inpost.shipx_sender_incomplete` and `inpost.shipx_pickup_incomplete` are not failed (or the owner decided to keep them as warnings).
 
@@ -481,7 +485,9 @@ echo "exit=$?"
 php artisan test --compact --filter=InPost
 ```
 
-Expect: doctor ends with `N checks: N passed, N warnings, 0 errors. OK` and `exit=0`. Warnings are fine when they are the optional ones the owner chose to skip (`inpost.shipx_not_configured`, `inpost.shipx_webhook_secret_missing`, `inpost.returns_not_configured`, `inpost.shipx_sender_incomplete`). Tests: all green. The tests live in the package under `packages/coreshop-inpost/tests/Feature/` and run in the host suite on in-memory SQLite and never call InPost. If a test fails, fix the host code, not the test. Do not run the full suite; ask the owner to run it.
+Expect: doctor ends with `N checks: N passed, N warnings, 0 errors. OK` and `exit=0`. Warnings are fine when they are the optional ones the owner chose to skip (`inpost.shipx_not_configured`, `inpost.shipx_webhook_secret_missing`, `inpost.returns_not_configured`, `inpost.shipx_sender_incomplete`). Tests: all green. The tests live in the package's `tests/Feature/` directory (`vendor/core45/coreshop-inpost/tests/Feature/`; in the Coreshop monorepo `packages/coreshop-inpost/tests/Feature/`), run in the host suite on in-memory SQLite and never call InPost. To run them by path: `php artisan test --compact vendor/core45/coreshop-inpost/tests` (monorepo: `packages/coreshop-inpost/tests`). If a test fails, fix the host code, not the test. Do not run the host's full suite; ask the owner to run it.
+
+Then walk the storefront once (or ask the owner to): `php artisan inpost:sync-points`; add a product; choose the locker shipping method; the picker appears and a search by city finds lockers; the payment selector offers online methods and, within the COD limit, pay at the locker; place the order and check that `orders.data['delivery_point']` holds the locker.
 
 Report to the owner: the row you bound or created (id and name) and whether it is active; which of ShipX, webhook, queue, schedule, settings and Returns are done, skipped or waiting for the owner; the warnings that remain.
 
@@ -509,4 +515,7 @@ Report to the owner: the row you bound or created (id and name) and whether it i
 | A customer's return link answers 403 | The signed link expired or was altered | Create a new return mail from the admin. Never share an unsigned link. |
 | A customer's return link answers 410 | The link is valid but the return cannot be served: cancelled, failed, no tracking number yet, or Returns is off | Check the return row; create a new return if it expired. |
 | The return mail has not gone out and the row has a note | InPost's answer had neither a drop-off code nor a tracking number | `inpost:refresh-shipments` looks the return up by id and mails once one exists. |
+| A customer sees no locker method at checkout, though the row is active and priced | The row has a handler that is not registered (fail closed), or `INPOST_REGISTER_HANDLER=false` | Run doctor (`core.handlers_registered`). Set `INPOST_REGISTER_HANDLER` back to `true` once the host registration is removed. |
+| Pay at the locker is not offered | COD switched off, the total is above the limit, the charge currency is not PLN (only PLN has a limit), or the payment rule id does not match | Check `INPOST_COD_ENABLED` or the settings page, the limit, and `payment_rules.on_delivery_by_handler['inpost_locker']` (doctor id `core.payment_rules`). |
+| An order has no locker data | Orders store it in `orders.data['delivery_point']` | `data['paczkomat']` is only the legacy copy. If both are missing the order was not placed through a bound locker row. |
 | Rolling back the install | | `php artisan inpost:uninstall --dry-run` then `php artisan inpost:uninstall`: it deactivates the rows bound to `inpost_locker` and clears their handler. It keeps the points table, shipments and orders. Then `composer remove core45/coreshop-inpost` if the owner agrees. Never drop `paczkomat_points`, `shipments` or `shipment_events` without a backup. |

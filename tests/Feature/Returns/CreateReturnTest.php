@@ -230,8 +230,8 @@ it('strips a "(0)" trunk prefix from ShipX phone numbers too', function (): void
 it('prefixes the return reference with a per-shop identifier', function (): void {
     $row = ReturnsTesting::delivered();
 
-    config(['inpost.returns.client_prefix' => null, 'app.name' => 'Stoplast Sklep']);
-    expect(InPostReturns::clientReference($row))->toBe('stoplast-sklep-'.$row->id);
+    config(['inpost.returns.client_prefix' => null, 'app.name' => 'Example Shop']);
+    expect(InPostReturns::clientReference($row))->toBe('example-shop-'.$row->id);
 
     config(['inpost.returns.client_prefix' => 'Shop B!']);
     expect(InPostReturns::clientReference($row))->toBe('shop-b-'.$row->id);

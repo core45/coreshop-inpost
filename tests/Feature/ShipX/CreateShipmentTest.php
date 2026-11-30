@@ -105,8 +105,8 @@ it('sends the per-shipment sending method, parcel size, insurance, the drop-off 
         ->and($payload['custom_attributes'])->toBe(['target_point' => 'WAW01M', 'sending_method' => 'pop', 'dropoff_point' => 'KRA01M'])
         ->and($payload['insurance'])->toBe(['amount' => 250.5, 'currency' => 'PLN'])
         ->and($payload['sender'])->toBe([
-            'name' => 'Stoplast Sp. z o.o.',
-            'company_name' => 'Stoplast Sp. z o.o.',
+            'name' => 'Example Shop Sp. z o.o.',
+            'company_name' => 'Example Shop Sp. z o.o.',
             'first_name' => 'Jan',
             'last_name' => 'Kowalski',
             'email' => 'sklep@example.com',

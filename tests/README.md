@@ -27,7 +27,9 @@ Two tests check the Coreshop host itself and are skipped standalone: the general
 
 ## In the Coreshop host
 
-    php artisan test --compact packages/coreshop-inpost/tests
+    php artisan test --compact vendor/core45/coreshop-inpost/tests
+
+In the Coreshop monorepo the package sits at `packages/coreshop-inpost`, so the path is `packages/coreshop-inpost/tests`. A Composer install runs them only when the vendor copy contains the `tests` directory.
 
 The host's root `tests/Pest.php`, `phpunit.xml` and `autoload-dev` run the tests on its own
 `Tests\TestCase` and real kernel, where nothing is skipped.
