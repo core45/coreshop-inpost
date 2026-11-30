@@ -13,7 +13,7 @@ use Illuminate\Console\Command;
 final class ImportPaczkomatPointsCommand extends Command
 {
     protected $signature = 'coreshop:import-paczkomat-points
-        {--min-ratio=0.5 : Passed to inpost:sync-points}
+        {--min-ratio= : Passed to inpost:sync-points; omitted, its own default applies}
         {--force : Passed to inpost:sync-points}';
 
     protected $description = 'Deprecated alias of inpost:sync-points';
@@ -22,9 +22,13 @@ final class ImportPaczkomatPointsCommand extends Command
     {
         $this->warn('coreshop:import-paczkomat-points is deprecated and will be removed in the next release; use inpost:sync-points.');
 
-        return $this->call('inpost:sync-points', [
-            '--min-ratio' => $this->option('min-ratio'),
-            '--force' => (bool) $this->option('force'),
-        ]);
+        $arguments = ['--force' => (bool) $this->option('force')];
+
+        $minRatio = $this->option('min-ratio');
+        if ($minRatio !== null) {
+            $arguments['--min-ratio'] = $minRatio;
+        }
+
+        return $this->call('inpost:sync-points', $arguments);
     }
 }

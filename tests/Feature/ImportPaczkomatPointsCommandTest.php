@@ -107,6 +107,24 @@ it('keeps the old rows when the fetched set is below the min ratio', function ()
     expect(PaczkomatPoint::query()->operating()->count())->toBe(10);
 });
 
+it('uses the sync command default min ratio of 0.9, refusing a list that shrank by a fifth', function (): void {
+    PaczkomatPoint::factory()->count(10)->create();
+    Http::fake(['*' => Http::response(inpostPage(['AAA01M', 'AAA02M', 'AAA03M', 'AAA04M', 'AAA05M', 'AAA06M', 'AAA07M', 'AAA08M']))]);
+
+    $this->artisan('coreshop:import-paczkomat-points')->assertFailed();
+
+    expect(PaczkomatPoint::query()->operating()->count())->toBe(10);
+});
+
+it('passes an explicit min ratio on to the sync command', function (): void {
+    PaczkomatPoint::factory()->count(10)->create(['missing_since' => now()->subDay()]);
+    Http::fake(['*' => Http::response(inpostPage(['AAA01M', 'AAA02M', 'AAA03M', 'AAA04M', 'AAA05M', 'AAA06M', 'AAA07M', 'AAA08M']))]);
+
+    $this->artisan('coreshop:import-paczkomat-points', ['--min-ratio' => '0.5'])->assertSuccessful();
+
+    expect(PaczkomatPoint::query()->operating()->count())->toBe(8);
+});
+
 it('applies a small set when forced, keeping the vanished rows as non-operating', function (): void {
     PaczkomatPoint::factory()->count(10)->create(['missing_since' => now()->subDay()]);
     Http::fake(['*' => Http::response(inpostPage(['AAA01M', 'AAA02M']))]);
